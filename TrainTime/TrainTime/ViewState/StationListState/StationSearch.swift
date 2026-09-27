@@ -279,7 +279,7 @@ enum StationSearch {
     private static func positionPenalty(_ index: Int) -> Int {
         min(max(index - 1, 0), 4) * 5
     }
-    
+
     /// Whole-word matches beat any partial prefix; among partial prefixes,
     /// covering more of the word ranks higher.
     private static func coverage(_ tokenCount: Int, _ wordCount: Int) -> Int {
@@ -288,7 +288,7 @@ enum StationSearch {
         }
         return tokenCount == wordCount ? wholeWordBonus : (10 * tokenCount) / wordCount
     }
-    
+
     static func hasPrefix(_ prefix: Token, _ token: Token) -> Bool {
         guard !prefix.isEmpty, prefix.count <= token.count else {
             return false
@@ -302,7 +302,7 @@ enum StationSearch {
         }
         return true
     }
-    
+
     /// Bounded optimal string alignment distance (Levenshtein plus adjacent
     /// transpositions) between `token` and the closest prefix of `word`, or
     /// nil when every prefix is more than `limit` edits away. Only the
@@ -377,7 +377,7 @@ enum StationSearch {
             return best <= limit ? best : nil
         }
     }
-    
+
     private static func sharesLeadingByte(_ token: Token,
                                           _ word: Token,
                                           within limit: Int) -> Bool {
