@@ -44,10 +44,12 @@ struct Train: Codable, Sendable, Equatable, CustomDebugStringConvertible {
     let velocity: Double?
     /// Status message associated with the train, if any
     let statusMsg: String?
-    /// Timestamp of when the train data was stored in Amtrak's DB
-    let createdAt: Date
-    /// Timestamp of when the train data was last updated
-    let updatedAt: Date
+    /// Timestamp of when the train data was stored in Amtrak's DB.
+    /// Null while a run is predeparture and hasn't reported yet.
+    let createdAt: Date?
+    /// Timestamp of when the train data was last updated.
+    /// Null while a run is predeparture and hasn't reported yet.
+    let updatedAt: Date?
     /// Timestamp of when the train data was last received
     let lastValTS: Date
     /// ID of the train data in Amtrak's DB
@@ -85,8 +87,8 @@ struct Train: Codable, Sendable, Equatable, CustomDebugStringConvertible {
          trainState: TrainState? = nil,
          velocity: Double? = nil,
          statusMsg: String? = nil,
-         createdAt: Date,
-         updatedAt: Date,
+         createdAt: Date?,
+         updatedAt: Date?,
          lastValTS: Date,
          objectID: Int? = nil,
          provider: String? = nil,

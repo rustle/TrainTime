@@ -1,3 +1,4 @@
+import enum Amtrak.TrainState
 import AsyncAlgorithms
 import Testing
 @testable import TrainTime
@@ -269,5 +270,39 @@ struct TrainTimeTests {
         )
 
         #expect(trains.map(\.train.trainID).contains("48-1"))
+    }
+    @Test func predepartureTrainWithoutTimestampsIsStored() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        // Predeparture runs report null createdAt and updatedAt.
+        let date = iso8601("2026-10-04T15:00:00-04:00")
+        let train = TrainAtStop(
+            train: Train(routeName: "Empire Service",
+                         trainNum: "235",
+                         trainNumRaw: "235",
+                         trainID: "235-4",
+                         trainState: .predeparture,
+                         createdAt: nil,
+                         updatedAt: nil,
+                         lastValTS: date),
+            stop: Stop(code: "UCA",
+                       schArr: date,
+                       schDep: date)
+        )
+        try await testDB.cacheConnection.writeTrainAtStop([train],
+                                                          at: "UCA",
+                                                          keeping: ["235-4"])
+
+        let trains = try #require(
+            try await testDB.cacheConnection.trains(identifiers: ["235-4"],
+                                                    at: "UCA")
+                .firstArrayFromStream()
+        )
+
+        #expect(trains.map(\.train.trainID) == ["235-4"])
+        #expect(trains.first?.train.createdAt == nil)
+        #expect(trains.first?.train.updatedAt == nil)
     }
 }

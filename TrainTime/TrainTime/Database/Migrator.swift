@@ -81,6 +81,44 @@ actor CacheMigrator: Migrator {
                 t.primaryKey([StopRecord.Columns.trainID.name, StopRecord.Columns.stationCode.name])
             }
         }
+        // Predeparture runs report null createdAt and updatedAt. SQLite can't
+        // relax NOT NULL in place, and this is only a cache, so rebuild the
+        // train table empty. Stops reference trains, so clear them first;
+        // both refill on the next load.
+        migrator.registerMigration("cache-v2") { db in
+            try StopRecord.deleteAll(db)
+            try db.drop(table: Train.databaseTableName)
+            try db.create(table: Train.databaseTableName) { t in
+                t.primaryKey(Train.Columns.trainID.name, .text)
+                t.column(Train.Columns.routeName.name, .text)
+                t.column(Train.Columns.trainNum.name, .text).notNull()
+                t.column(Train.Columns.trainNumRaw.name, .text).notNull()
+                t.column(Train.Columns.lat.name, .real)
+                t.column(Train.Columns.lon.name, .real)
+                t.column(Train.Columns.iconColor.name, .text)
+                t.column(Train.Columns.heading.name, .text)
+                t.column(Train.Columns.eventCode.name, .text)
+                t.column(Train.Columns.eventTZ.name, .text)
+                t.column(Train.Columns.eventName.name, .text)
+                t.column(Train.Columns.origCode.name, .text)
+                t.column(Train.Columns.originTZ.name, .text)
+                t.column(Train.Columns.origName.name, .text)
+                t.column(Train.Columns.destCode.name, .text)
+                t.column(Train.Columns.destTZ.name, .text)
+                t.column(Train.Columns.destName.name, .text)
+                t.column(Train.Columns.trainState.name, .text)
+                t.column(Train.Columns.velocity.name, .real)
+                t.column(Train.Columns.statusMsg.name, .text)
+                t.column(Train.Columns.createdAt.name, .datetime)
+                t.column(Train.Columns.updatedAt.name, .datetime)
+                t.column(Train.Columns.lastValTS.name, .datetime).notNull()
+                t.column(Train.Columns.objectID.name, .integer)
+                t.column(Train.Columns.provider.name, .text)
+                t.column(Train.Columns.providerShort.name, .text)
+                t.column(Train.Columns.onlyOfTrainNum.name, .boolean)
+                t.column(Train.Columns.alerts.name, .blob).notNull()
+            }
+        }
         try migrator.migrate(pool)
         state = .done
     }
