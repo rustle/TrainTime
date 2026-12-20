@@ -251,6 +251,28 @@ struct TrainTimeTests {
         let identifiersAtStop: [String] = trains.map(\.train.trainID)
         #expect(Set(identifiersAtStop) == Set(identifiers))
     }
+    @Test func urlSessionCancellationIsThrownAsCancellation() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let trainService = TrainService(
+            fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
+                                                      error: URLError(.cancelled)),
+            writeTrainsProvider: testDB.cacheConnection,
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
+        )
+
+        await #expect(throws: CancellationError.self) {
+            try await trainService.load(identifier: "48-1",
+                                        at: "UCA")
+        }
+        await #expect(throws: CancellationError.self) {
+            try await trainService.load(identifiers: Station.ucaFixture.trainIdentifiers,
+                                        at: "UCA")
+        }
+    }
     @Test func singleTrainLoadLeavesOtherStopsAlone() async throws {
         let testDB = try TestDatabase.make()
         defer { try? testDB.closeAndDelete() }

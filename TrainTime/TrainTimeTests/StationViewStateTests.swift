@@ -78,14 +78,17 @@ private struct TestFetchStationProvider: FetchStationProvider {
 /// Answers like `TestAPIService` until told to fail some trains.
 private actor SwitchableFetchTrainProvider: FetchTrainProvider {
     private var failing: Set<String> = []
+    private var error: any Error = TestFailingAPIService.Failure.transient
     private let wrapped = TestAPIService()
-    func fail(_ identifiers: Set<String>) {
+    func fail(_ identifiers: Set<String>,
+              with error: any Error = TestFailingAPIService.Failure.transient) {
         failing = identifiers
+        self.error = error
     }
     func fetchTrain(identifier: String,
                     at stop: String) async throws -> TrainAtStop {
         guard !failing.contains(identifier) else {
-            throw TestFailingAPIService.Failure.transient
+            throw error
         }
         return try await wrapped.fetchTrain(identifier: identifier,
                                             at: stop)
@@ -305,6 +308,15 @@ struct StationViewStateTests {
         await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
 
         #expect(await harness.writeTrains.singles.map(\.0) == ["48-1"])
+    }
+    @Test func cancelledTrainRefreshIsNotRecordedAsFailure() async throws {
+        let harness = Harness()
+        await harness.fetchTrain.fail(["48-1"],
+                                      with: URLError(.cancelled))
+
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+
+        #expect(harness.state.failedTrainIDs.isEmpty)
     }
     @Test func failedTrainRefreshIsRecordedUntilItSucceeds() async throws {
         let harness = Harness()

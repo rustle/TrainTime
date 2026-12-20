@@ -74,11 +74,17 @@ struct FetchTrainsProvider: Sendable {
                     // The run itself is gone (finished, or the ID was recycled),
                     // so its stop here is stale too. Also deterministic.
                     return .departed(identifier)
+                } catch let error as URLError where error.code == .cancelled {
+                    // URLSession reports a cancelled task its own way. Not a
+                    // failure, and not worth another attempt.
+                    throw CancellationError()
                 }
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            // Whatever the last attempt threw, a cancelled fetch didn't fail.
+            try Task.checkCancellation()
             Logger.service.error("Failed to fetch train \(identifier) after retries: \(error)")
             return .failed(identifier)
         }
