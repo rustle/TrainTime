@@ -170,6 +170,19 @@ struct PreviewAppComponent: AppDependency {
                 continuation.yield(known)
             }
         }
+        func writeTrainAtStop(_ train: TrainAtStop?,
+                              identifier: String,
+                              at stop: String) async throws {
+            if let train {
+                self.trains["\(identifier):\(stop)"] = train
+            } else {
+                self.trains["\(identifier):\(stop)"] = nil
+            }
+            let known = trainsAtStop(stop)
+            for continuation in trainsContinuations[stop, default: [:]].values {
+                continuation.yield(known)
+            }
+        }
         func trains(identifiers: [String],
                     at stop: String) async throws -> any AsyncThrowingSendableSequence<[TrainAtStop]> {
             // One stream per observer, kept per stop. A second observer must

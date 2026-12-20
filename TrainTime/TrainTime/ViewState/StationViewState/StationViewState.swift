@@ -19,6 +19,10 @@ final class StationViewState {
     }
     /// `trains` grouped by day, which is what both view modes scan.
     private(set) var timeline: TrainTimeline
+    /// The current row for a call, or nil once the station stops listing it.
+    func row(id: TrainRow.ID) -> TrainRow? {
+        trains.first { $0.id == id }
+    }
     let component: StationComponent
     init(station: Station,
          component: StationComponent) {
@@ -77,6 +81,16 @@ final class StationViewState {
         } catch {
             Logger.viewState.error("StationViewState: load() error \(error)")
         }
+    }
+    /// Refetches one call only, for a pull to refresh on that train's detail.
+    /// The database observation publishes the result like any other write.
+    func refresh(train row: TrainRow) async throws {
+        Logger.viewState.debug("StationViewState: refresh(train: \(row.id))")
+        try await loadQueue
+            .enqueue { [trainService=self.component.trainService] _ in
+                try await trainService.load(identifier: row.train.trainID,
+                                            at: row.stop.code)
+            }
     }
     private var stationTask: Task<Void, any Error>?
     private var trainsTask: Task<Void, any Error>?

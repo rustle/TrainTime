@@ -1,10 +1,56 @@
 import Amtrak
 import SwiftUI
 
+/// Navigates to one train's call. Identity is the call alone, so the value
+/// still matches after a refresh changes the row's times.
+struct TrainDestination: Hashable {
+    static func == (lhs: TrainDestination,
+                    rhs: TrainDestination) -> Bool {
+        lhs.row.id == rhs.row.id
+    }
+    /// The row as it was when the link was followed.
+    let row: TrainRow
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(row.id)
+    }
+}
+
+/// Keeps a train's detail current with the station. When the station stops
+/// listing the train, the last known row stays on screen.
+struct TrainDetailScreen: View {
+    let state: StationViewState
+    @State private var lastKnownRow: TrainRow
+    init(state: StationViewState,
+         destination: TrainDestination) {
+        self.state = state
+        _lastKnownRow = State(initialValue: destination.row)
+    }
+    var body: some View {
+        let currentRow = state.row(id: lastKnownRow.id)
+        TrainDetailView(row: currentRow ?? lastKnownRow,
+                        stationName: state.title,
+                        isListed: currentRow != nil) { row in
+            try? await state.refresh(train: row)
+        }
+            .onChange(of: currentRow,
+                      initial: true) { _, newRow in
+                if let newRow {
+                    lastKnownRow = newRow
+                }
+            }
+    }
+}
+
 /// Everything the feed says about one train's call at one station.
 struct TrainDetailView: View {
     let row: TrainRow
     let stationName: String
+    /// False once the station no longer lists this train. The row is then the
+    /// last one known.
+    var isListed: Bool = true
+    /// Refetches this one call. The row is a snapshot, so the refreshed
+    /// values arrive through the station's observation re-rendering this view.
+    var refresh: @MainActor (TrainRow) async -> Void = { _ in }
     private var train: Train {
         row.train
     }
@@ -13,6 +59,13 @@ struct TrainDetailView: View {
     }
     var body: some View {
         List {
+            if !isListed {
+                Section {
+                    Label("This train is no longer listed at \(stationName). These are the last known details.",
+                          systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section {
                 VStack(alignment: .leading,
                        spacing: 6) {
@@ -87,9 +140,25 @@ struct TrainDetailView: View {
             }
         }
             .navigationTitle("Train \(train.trainNum)")
-#if !os(tvOS)
+#if os(tvOS)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task {
+                            await refresh(row)
+                        }
+                    } label: {
+                        Label("Refresh",
+                              systemImage: "arrow.clockwise")
+                    }
+                }
+            }
+#else
             .navigationBarTitleDisplayMode(.inline)
 #endif
+            .refreshable {
+                await refresh(row)
+            }
     }
 }
 
@@ -98,6 +167,15 @@ struct TrainDetailView: View {
     NavigationStack {
         TrainDetailView(row: TrainRow.previewRows(calendar: PreviewAppComponent.calendar)[1],
                         stationName: "Utica")
+    }
+        .environment(\.calendar, PreviewAppComponent.calendar)
+}
+
+#Preview("No Longer Listed") {
+    NavigationStack {
+        TrainDetailView(row: TrainRow.previewRows(calendar: PreviewAppComponent.calendar)[1],
+                        stationName: "Utica",
+                        isListed: false)
     }
         .environment(\.calendar, PreviewAppComponent.calendar)
 }

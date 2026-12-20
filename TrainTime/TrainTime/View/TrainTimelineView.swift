@@ -55,14 +55,10 @@ struct TrainTimelineView: View {
 
     private struct Entry: View {
         let row: TrainRow
-        let stationName: String
         let isFirst: Bool
         let isLast: Bool
         var body: some View {
-            NavigationLink {
-                TrainDetailView(row: row,
-                                stationName: stationName)
-            } label: {
+            NavigationLink(value: TrainDestination(row: row)) {
                 HStack(alignment: .top,
                        spacing: 8) {
                     Text(row.departure,
@@ -130,7 +126,6 @@ struct TrainTimelineView: View {
     private struct DaySection: View {
         @Environment(\.calendar) private var calendar
         let day: TrainTimeline.Day
-        let stationName: String
         let now: Date
         /// Where the current time falls among the day's calls, when the day is
         /// the one in progress.
@@ -149,7 +144,6 @@ struct TrainTimelineView: View {
                         NowMarker(now: now)
                     }
                     Entry(row: row,
-                          stationName: stationName,
                           isFirst: index == 0,
                           isLast: index == day.rows.count - 1)
                         .id(row.id)
@@ -181,7 +175,6 @@ struct TrainTimelineView: View {
     // MARK: - Timeline
 
     let timeline: TrainTimeline
-    let stationName: String
     @State private var now: Date = .now
     var body: some View {
         ScrollViewReader { proxy in
@@ -191,7 +184,6 @@ struct TrainTimelineView: View {
                            pinnedViews: [.sectionHeaders]) {
                     ForEach(timeline.days) { day in
                         DaySection(day: day,
-                                   stationName: stationName,
                                    now: now)
                     }
                 }
@@ -219,9 +211,12 @@ struct TrainTimelineView: View {
 #if DEBUG
 #Preview {
     NavigationStack {
-        TrainTimelineView(timeline: TrainTimeline(rows: TrainRow.previewRows(calendar: PreviewAppComponent.calendar),
-                                                  calendar: PreviewAppComponent.calendar),
-                          stationName: "Utica")
+        TrainTimelineView(
+            timeline: TrainTimeline(
+                rows: TrainRow.previewRows(
+                    calendar: PreviewAppComponent.calendar),
+                calendar: PreviewAppComponent.calendar)
+        )
             .navigationTitle("Utica")
     }
         .environment(\.calendar, PreviewAppComponent.calendar)

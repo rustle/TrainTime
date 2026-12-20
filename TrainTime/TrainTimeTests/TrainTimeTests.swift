@@ -241,6 +241,88 @@ struct TrainTimeTests {
         let identifiersAtStop: [String] = trains.map(\.train.trainID)
         #expect(Set(identifiersAtStop) == Set(identifiers))
     }
+    @Test func singleTrainLoadLeavesOtherStopsAlone() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let identifiers = Station.ucaFixture.trainIdentifiers
+        let trainService = TrainService(fetchTrainProvider: TestAPIService(),
+                                        writeTrainsProvider: testDB.cacheConnection,
+                                        trainsStreamProvider: testDB.cacheConnection)
+        try await trainService.load(identifiers: identifiers,
+                                    at: "UCA")
+
+        // A pull to refresh on one train says nothing about the others.
+        try await trainService.load(identifier: "48-1",
+                                    at: "UCA")
+
+        let trains = try #require(
+            try await trainService.trains(identifiers: identifiers,
+                                          at: "UCA")
+                .firstArrayFromStream()
+        )
+
+        #expect(Set(trains.map(\.train.trainID)) == Set(identifiers))
+    }
+    @Test func singleTrainLoadRemovesOnlyThatDepartedStop() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let identifiers = Station.ucaFixture.trainIdentifiers
+        try await TrainService(fetchTrainProvider: TestAPIService(),
+                               writeTrainsProvider: testDB.cacheConnection,
+                               trainsStreamProvider: testDB.cacheConnection)
+            .load(identifiers: identifiers,
+                  at: "UCA")
+
+        let trainService = TrainService(
+            fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
+                                                      error: TestFailingAPIService.noStationFound(id: "UCA")),
+            writeTrainsProvider: testDB.cacheConnection,
+            trainsStreamProvider: testDB.cacheConnection
+        )
+        try await trainService.load(identifier: "48-1",
+                                    at: "UCA")
+
+        let trains = try #require(
+            try await trainService.trains(identifiers: identifiers,
+                                          at: "UCA")
+                .firstArrayFromStream()
+        )
+
+        #expect(Set(trains.map(\.train.trainID)) == Set(identifiers).subtracting(["48-1"]))
+    }
+    @Test func singleTrainTransientFailureKeepsPersistedStop() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let identifiers = Station.ucaFixture.trainIdentifiers
+        try await TrainService(fetchTrainProvider: TestAPIService(),
+                               writeTrainsProvider: testDB.cacheConnection,
+                               trainsStreamProvider: testDB.cacheConnection)
+            .load(identifiers: identifiers,
+                  at: "UCA")
+
+        let trainService = TrainService(
+            fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
+                                                      error: TestFailingAPIService.Failure.transient),
+            writeTrainsProvider: testDB.cacheConnection,
+            trainsStreamProvider: testDB.cacheConnection
+        )
+        try await trainService.load(identifier: "48-1",
+                                    at: "UCA")
+
+        let trains = try #require(
+            try await trainService.trains(identifiers: identifiers,
+                                          at: "UCA")
+                .firstArrayFromStream()
+        )
+
+        #expect(trains.map(\.train.trainID).contains("48-1"))
+    }
     @Test func transientFetchFailureKeepsPersistedStop() async throws {
         let testDB = try TestDatabase.make()
         defer { try? testDB.closeAndDelete() }

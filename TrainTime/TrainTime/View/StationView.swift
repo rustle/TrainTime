@@ -38,14 +38,19 @@ struct StationView: View {
             } else {
                 switch mode {
                 case .list:
-                    TrainListView(timeline: state.timeline,
-                                  stationName: state.title)
+                    TrainListView(timeline: state.timeline)
                 case .timeline:
-                    TrainTimelineView(timeline: state.timeline,
-                                      stationName: state.title)
+                    TrainTimelineView(timeline: state.timeline)
                 }
             }
         }
+            // Declared here and not on the rows. A refresh can move a row to
+            // another day or remove it, and the open detail has to survive that.
+            .navigationDestination(for: TrainDestination.self) { destination in
+                TrainDetailScreen(state: state,
+                                  destination: destination)
+                    .environment(\.calendar, state.component.calendar)
+            }
             .navigationTitle(state.title)
 #if !os(tvOS)
             .navigationBarTitleDisplayMode(.inline)

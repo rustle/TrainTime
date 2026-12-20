@@ -162,32 +162,32 @@ struct StationSearchTokenizerTests {
 
 struct StationSearchEditDistanceTests {
     @Test func countsEachEditKindOnce() {
-        #expect(StationSearch.prefixEditDistance(token("chicgo"), token("chicago"), limit: 1) == 1)
-        #expect(StationSearch.prefixEditDistance(token("philadelpia"), token("philadelphia"), limit: 2) == 1)
-        #expect(StationSearch.prefixEditDistance(token("chicagoo"), token("chicago"), limit: 1) == 1)
-        #expect(StationSearch.prefixEditDistance(token("chicaho"), token("chicago"), limit: 1) == 1)
-        #expect(StationSearch.prefixEditDistance(token("wahsington"), token("washington"), limit: 2) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("chicgo"), word: token("chicago"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("philadelpia"), word: token("philadelphia"), limit: 2) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("chicagoo"), word: token("chicago"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("chicaho"), word: token("chicago"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("wahsington"), word: token("washington"), limit: 2) == 1)
     }
 
     @Test func editsAtTheStartOfTheWordStillMatch() {
-        #expect(StationSearch.prefixEditDistance(token("hpiladelphia"), token("philadelphia"), limit: 2) == 1)
-        #expect(StationSearch.prefixEditDistance(token("xhicago"), token("chicago"), limit: 1) == 1)
-        #expect(StationSearch.prefixEditDistance(token("hicago"), token("chicago"), limit: 1) == 1)
-        #expect(StationSearch.prefixEditDistance(token("cchicago"), token("chicago"), limit: 1) == 1)
-        #expect(StationSearch.prefixEditDistance(token("xxicago"), token("chicago"), limit: 2) == 2)
-        #expect(StationSearch.prefixEditDistance(token("xxicago"), token("chicago"), limit: 1) == nil)
+        #expect(StationSearch.prefixEditDistance(token: token("hpiladelphia"), word: token("philadelphia"), limit: 2) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("xhicago"), word: token("chicago"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("hicago"), word: token("chicago"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("cchicago"), word: token("chicago"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("xxicago"), word: token("chicago"), limit: 2) == 2)
+        #expect(StationSearch.prefixEditDistance(token: token("xxicago"), word: token("chicago"), limit: 1) == nil)
     }
 
     @Test func matchesPrefixesOfLongerWords() {
-        #expect(StationSearch.prefixEditDistance(token("pitt"), token("pittsburgh"), limit: 1) == 0)
-        #expect(StationSearch.prefixEditDistance(token("pittsbrg"), token("pittsburgh"), limit: 1) == 1)
+        #expect(StationSearch.prefixEditDistance(token: token("pitt"), word: token("pittsburgh"), limit: 1) == 0)
+        #expect(StationSearch.prefixEditDistance(token: token("pittsbrg"), word: token("pittsburgh"), limit: 1) == 1)
     }
 
     @Test func returnsNilBeyondLimit() {
-        #expect(StationSearch.prefixEditDistance(token("boston"), token("austin"), limit: 2) == nil)
-        #expect(StationSearch.prefixEditDistance(token("philadelpia"), token("philadelphia"), limit: 0) == nil)
-        #expect(StationSearch.prefixEditDistance(token("chicgo"), token("chico"), limit: 0) == nil)
-        #expect(StationSearch.prefixEditDistance(token("zzzz"), token("york"), limit: 2) == nil)
+        #expect(StationSearch.prefixEditDistance(token: token("boston"), word: token("austin"), limit: 2) == nil)
+        #expect(StationSearch.prefixEditDistance(token: token("philadelpia"), word: token("philadelphia"), limit: 0) == nil)
+        #expect(StationSearch.prefixEditDistance(token: token("chicgo"), word: token("chico"), limit: 0) == nil)
+        #expect(StationSearch.prefixEditDistance(token: token("zzzz"), word: token("york"), limit: 2) == nil)
     }
 }
 

@@ -1,6 +1,8 @@
 import Amtrak
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import TrainTime
 
 // MARK: - Doubles
@@ -85,6 +87,13 @@ private actor RecordingWriteTrainsProvider: WriteTrainsProvider {
                           at stop: String,
                           keeping identifiers: Set<String>) async throws {
         kept.append(identifiers)
+    }
+    /// The single-train writes, as `(identifier, stop)`.
+    private(set) var singles: [(String, String)] = []
+    func writeTrainAtStop(_: TrainAtStop?,
+                          identifier: String,
+                          at stop: String) async throws {
+        singles.append((identifier, stop))
     }
 }
 
@@ -255,5 +264,131 @@ struct StationViewStateTests {
             await harness.trainsStreams.requests.count == 2
         })
         #expect(harness.state.station.trainIdentifiers == ["48-1"])
+    }
+}
+
+// MARK: - Navigation
+
+@MainActor
+@Observable
+private final class Navigation {
+    var path = NavigationPath()
+}
+
+private struct StationHost: View {
+    @Bindable var navigation: Navigation
+    let state: StationViewState
+    let defaults: UserDefaults
+    var body: some View {
+        NavigationStack(path: $navigation.path) {
+            StationView(state: state)
+        }
+            .defaultAppStorage(defaults)
+    }
+}
+
+/// Puts the real station view on screen, since only a live navigation stack
+/// shows whether an open detail survives a refresh.
+@MainActor
+private struct NavigationHarness {
+    let harness = Harness()
+    let navigation = Navigation()
+    let window: UIWindow
+    init(mode: StationViewMode) throws {
+        let suiteName = "StationNavigationTests.\(mode.rawValue)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.set(mode.rawValue,
+                     forKey: "StationViewMode")
+        let scene = try #require(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first)
+        window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: StationHost(navigation: navigation,
+                                  state: harness.state,
+                                  defaults: defaults)
+        )
+        window.makeKeyAndVisible()
+    }
+    /// How many screens UIKit has on the stack, the station included.
+    var screenCount: Int {
+        func find(_ controller: UIViewController?) -> UINavigationController? {
+            guard let controller else {
+                return nil
+            }
+            if let navigation = controller as? UINavigationController {
+                return navigation
+            }
+            return controller.children.lazy.compactMap(find).first
+        }
+        return find(window.rootViewController)?.viewControllers.count ?? 0
+    }
+    /// Shows `train` at the station and opens its detail.
+    func openDetail(of train: TrainAtStop) async throws {
+        try #require(await harness.waitUntil {
+            await harness.trainsStreams.requests.count == 1
+        })
+        await harness.trainsStreams.yield([train],
+                                          toRequest: 0)
+        try #require(await harness.waitUntil {
+            harness.state.trains.count == 1
+        })
+        navigation.path.append(TrainDestination(row: harness.state.trains[0]))
+        try #require(await harness.waitUntil {
+            screenCount == 2
+        })
+        // Let the push finish before anything changes underneath it.
+        try await Task.sleep(for: .seconds(1))
+    }
+    func close() {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct StationNavigationTests {
+    @Test(arguments: StationViewMode.allCases)
+    func detailStaysOpenWhenDelayMovesTrainToAnotherDay(mode: StationViewMode) async throws {
+        let host = try NavigationHarness(mode: mode)
+        defer { host.close() }
+        try await host.openDetail(of: train48AtUCA)
+        let day = host.harness.state.timeline.days.first?.id
+
+        let stop = train48AtUCA.stop
+        let delayed = TrainAtStop(
+            train: train48AtUCA.train,
+            stop: Stop(code: stop.code,
+                       schArr: stop.schArr,
+                       schDep: stop.schDep,
+                       dep: stop.schDep.addingTimeInterval(24 * 60 * 60))
+        )
+        await host.harness.trainsStreams.yield([delayed],
+                                               toRequest: 0)
+        try #require(await host.harness.waitUntil {
+            host.harness.state.trains.first?.stop == delayed.stop
+        })
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(host.harness.state.timeline.days.first?.id != day)
+        #expect(host.navigation.path.count == 1)
+        #expect(host.screenCount == 2)
+    }
+    @Test(arguments: StationViewMode.allCases)
+    func detailStaysOpenWhenLastTrainIsNoLongerListed(mode: StationViewMode) async throws {
+        let host = try NavigationHarness(mode: mode)
+        defer { host.close() }
+        try await host.openDetail(of: train48AtUCA)
+
+        await host.harness.trainsStreams.yield([],
+                                               toRequest: 0)
+        try #require(await host.harness.waitUntil {
+            host.harness.state.trains.isEmpty
+        })
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(host.navigation.path.count == 1)
+        #expect(host.screenCount == 2)
     }
 }

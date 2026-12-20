@@ -41,6 +41,9 @@ private struct UnusedStationProviders: WriteStationProvider, StationStreamProvid
     func writeTrainAtStop(_: [TrainAtStop],
                           at stop: String,
                           keeping identifiers: Set<String>) async throws {}
+    func writeTrainAtStop(_: TrainAtStop?,
+                          identifier: String,
+                          at stop: String) async throws {}
     func trains(identifiers: [String],
                 at stop: String) async throws -> any AsyncThrowingSendableSequence<[TrainAtStop]> {
         AsyncThrowingStream<[TrainAtStop], any Error> { $0.finish() }
