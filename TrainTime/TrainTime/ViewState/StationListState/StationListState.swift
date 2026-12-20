@@ -17,8 +17,8 @@ final class StationListState {
     private(set) var query: String = ""
     /// True when the last attempt to refresh the stations failed.
     private(set) var loadFailed = false
-    /// True when the last write of favorites failed. The rows have gone back
-    /// to what is stored.
+    /// True when the last write of favorites failed and nothing is left to
+    /// try again. The rows have gone back to what is stored.
     private(set) var favoritesWriteFailed = false
     let component: StationListDependency
     init(component: StationListDependency) {
@@ -187,7 +187,22 @@ final class StationListState {
         }
         return writeDebounce?.emit() ?? Task {}
     }
+    /// The newest write. Each write waits for the one before it.
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
+    /// Writes what is pending, after any write already running. The write
+    /// runs in its own task because the debounce cancels its handler when a
+    /// later action arrives, and a write stopped halfway would lose changes
+    /// the user still sees.
     private func writePendingChanges() async {
+        let previous = writeTask
+        let task = Task {
+            await previous?.value
+            await self.writePendingChangesNow()
+        }
+        writeTask = task
+        await task.value
+    }
+    private func writePendingChangesNow() async {
         let changes = pendingChanges
         pendingChanges.removeAll()
         guard !changes.isEmpty else {
@@ -200,10 +215,15 @@ final class StationListState {
         } catch {
             Logger.viewState.error("Failed to write user data for \(changes.map(\.code)) - \(error.localizedDescription)")
             favoritesWriteFailed = true
-            // Changes made since this write started are still on their way.
-            // Their write ends in an observation or in this same revert.
             if pendingChanges.isEmpty {
                 update(allRows: observedRows)
+            } else {
+                // Changes made since this write started have a write on its
+                // way. That write takes these along, so they are saved with
+                // it or reverted with it. A newer change to a station wins.
+                let newer = Set(pendingChanges.map(\.code))
+                pendingChanges.insert(contentsOf: changes.filter { !newer.contains($0.code) },
+                                      at: 0)
             }
         }
     }

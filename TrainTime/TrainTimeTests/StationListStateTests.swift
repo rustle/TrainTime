@@ -25,11 +25,39 @@ private actor RecordingUserDataProvider: WriteUserDataForStationProvider {
         case unavailable
     }
     private(set) var writes: [[StationUserDataChange]] = []
+    /// Every call, including the ones that threw.
+    private(set) var attempts = 0
     private var failing = false
+    private var failuresLeft = 0
+    private var holding = false
+    private var held: [CheckedContinuation<Void, Never>] = []
     func fail(_ failing: Bool) {
         self.failing = failing
     }
+    /// Fails the next write only.
+    func failNext() {
+        failuresLeft = 1
+    }
+    /// Makes writes wait for `release`, so a test can act while one is running.
+    func hold() {
+        holding = true
+    }
+    func release() {
+        holding = false
+        held.forEach { $0.resume() }
+        held.removeAll()
+    }
     func writeUserData(_ changes: [StationUserDataChange]) async throws {
+        attempts += 1
+        if holding {
+            await withCheckedContinuation { held.append($0) }
+        }
+        // The database gives up on a cancelled write the same way.
+        try Task.checkCancellation()
+        if failuresLeft > 0 {
+            failuresLeft -= 1
+            throw Failure.unavailable
+        }
         guard !failing else {
             throw Failure.unavailable
         }
@@ -365,6 +393,45 @@ struct StationListStateTests {
         await harness.state.dispatch(.setFavorite(code: "NYP", isFavorite: true))
         #expect(!harness.state.favoritesWriteFailed)
         #expect(harness.favoriteCodes == ["UCA", "NYP"])
+    }
+    @Test func laterActionDoesNotCancelRunningWrite() async throws {
+        let harness = Harness()
+        try await harness.start(with: [favorite(.ucaFixture, at: 0),
+                                       .nypFixture,
+                                       .syrFixture])
+        await harness.writes.hold()
+
+        harness.state.send(.setFavorite(code: "NYP", isFavorite: true))
+        try #require(await harness.waitUntil {
+            await harness.writes.attempts == 1
+        })
+        let second = harness.state.send(.setFavorite(code: "SYR", isFavorite: true))
+        await harness.writes.release()
+        await second.value
+
+        #expect(!harness.state.favoritesWriteFailed)
+        #expect(harness.favoriteCodes == ["UCA", "NYP", "SYR"])
+        #expect(await harness.writes.writes.map { $0.map(\.code) } == [["NYP"], ["SYR"]])
+    }
+    @Test func failedWriteIsRetriedWithChangesMadeWhileItRan() async throws {
+        let harness = Harness()
+        try await harness.start(with: [favorite(.ucaFixture, at: 0),
+                                       .nypFixture,
+                                       .syrFixture])
+        await harness.writes.hold()
+        await harness.writes.failNext()
+
+        harness.state.send(.setFavorite(code: "NYP", isFavorite: true))
+        try #require(await harness.waitUntil {
+            await harness.writes.attempts == 1
+        })
+        let second = harness.state.send(.setFavorite(code: "SYR", isFavorite: true))
+        await harness.writes.release()
+        await second.value
+
+        #expect(!harness.state.favoritesWriteFailed)
+        #expect(harness.favoriteCodes == ["UCA", "NYP", "SYR"])
+        #expect(await harness.writes.writes.map { $0.map(\.code) } == [["NYP", "SYR"]])
     }
     @Test func revertAndSyncOfSameValueGiveSameState() async throws {
         let stations = [favorite(.ucaFixture, at: 0),
