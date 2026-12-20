@@ -21,9 +21,36 @@ private actor TestStationsStreamProvider: StationsStreamProvider {
 }
 
 private actor RecordingUserDataProvider: WriteUserDataForStationProvider {
+    enum Failure: Error {
+        case unavailable
+    }
     private(set) var writes: [[StationUserDataChange]] = []
+    private var failing = false
+    func fail(_ failing: Bool) {
+        self.failing = failing
+    }
     func writeUserData(_ changes: [StationUserDataChange]) async throws {
+        guard !failing else {
+            throw Failure.unavailable
+        }
         writes.append(changes)
+    }
+}
+
+/// Answers like `TestAPIService` until told to fail.
+private actor SwitchableFetchAllStationsProvider: FetchAllStationsProvider {
+    enum Failure: Error {
+        case unavailable
+    }
+    private var failing = false
+    func fail(_ failing: Bool) {
+        self.failing = failing
+    }
+    func fetchStations() async throws -> [TrainTime.Station] {
+        guard !failing else {
+            throw Failure.unavailable
+        }
+        return try await TestAPIService().fetchStations()
     }
 }
 
@@ -56,13 +83,14 @@ private struct UnusedStationProviders: WriteStationProvider, StationStreamProvid
 private struct Harness {
     let streams = TestStationsStreamProvider()
     let writes = RecordingUserDataProvider()
+    let fetchStations = SwitchableFetchAllStationsProvider()
     let state: StationListState
     init() {
         let apiService = TestAPIService()
         let providers = UnusedStationProviders()
         let component = StationListComponent(
             stationsService: StationsService(
-                fetchAllStationsProvider: apiService,
+                fetchAllStationsProvider: fetchStations,
                 writeStationsProvider: NoopWriteStationsProvider(),
                 stationsStreamProvider: streams,
                 writeUserDataForStationProvider: writes
@@ -86,11 +114,21 @@ private struct Harness {
     }
     /// Starts observing and delivers `stations` as the database would.
     func start(with stations: [TrainTime.Station]) async throws {
-        try await state.load()
+        await state.dispatch(.load)
         await streams.yield(stations)
         #expect(await waitUntil {
             state.allRows.map(\.station.code) == stations.map(\.code)
         })
+    }
+    /// Sends the order that moving `code` by `delta` rows gives, the way a
+    /// row's move actions do.
+    func move(_ code: String,
+              by delta: Int) {
+        state.send(.setFavoriteOrder(favoriteCodes.moving(code, by: delta)))
+    }
+    func move(_ code: String,
+              toIndex index: Int) {
+        state.send(.setFavoriteOrder(favoriteCodes.moving(code, toIndex: index)))
     }
     var favoriteCodes: [String] {
         state.favoriteRows.map(\.station.code)
@@ -157,8 +195,7 @@ struct StationListStateTests {
                                        favorite(.syrFixture, at: 2),
                                        .nypFixture])
 
-        harness.state.moveFavorites(fromOffsets: [2],
-                                    toOffset: 0)
+        harness.state.send(.setFavoriteOrder(["SYR", "UCA", "ROC"]))
 
         #expect(harness.favoriteCodes == ["SYR", "UCA", "ROC"])
         #expect(harness.state.allRows.map(\.station.code) == ["SYR", "UCA", "ROC", "NYP"])
@@ -173,13 +210,12 @@ struct StationListStateTests {
                                        favorite(.rocFixture, at: 1),
                                        favorite(.syrFixture, at: 2)])
 
-        harness.state.moveFavorite(code: "SYR",
-                                   by: -1)
+        harness.move("SYR", by: -1)
         #expect(harness.favoriteCodes == ["UCA", "SYR", "ROC"])
         #expect(harness.sortOrder(of: "SYR") == 0.5)
 
         // Uses the position SYR is about to get, not the one it had.
-        harness.state.moveFavoriteToBottom(code: "UCA")
+        harness.move("UCA", toIndex: 3)
         #expect(harness.favoriteCodes == ["SYR", "ROC", "UCA"])
         #expect(harness.sortOrder(of: "UCA") == 2)
 
@@ -194,12 +230,10 @@ struct StationListStateTests {
         try await harness.start(with: [favorite(.ucaFixture, at: 0),
                                        favorite(.rocFixture, at: 1)])
 
-        harness.state.moveFavorite(code: "UCA",
-                                   by: -1)
-        harness.state.moveFavoriteToTop(code: "UCA")
-        harness.state.moveFavoriteToBottom(code: "ROC")
-        harness.state.moveFavorites(fromOffsets: [5],
-                                    toOffset: 0)
+        harness.move("UCA", by: -1)
+        harness.move("UCA", toIndex: 0)
+        harness.move("ROC", toIndex: 2)
+        harness.state.send(.setFavoriteOrder([]))
         await harness.settle()
 
         #expect(harness.favoriteCodes == ["UCA", "ROC"])
@@ -211,8 +245,7 @@ struct StationListStateTests {
                                        favorite(.rocFixture, at: nil),
                                        favorite(.syrFixture, at: nil)])
 
-        harness.state.moveFavorite(code: "SYR",
-                                   by: -1)
+        harness.move("SYR", by: -1)
 
         #expect(harness.favoriteCodes == ["UCA", "SYR", "ROC"])
         #expect(await harness.waitUntil {
@@ -228,7 +261,7 @@ struct StationListStateTests {
                                        .nypFixture,
                                        .syrFixture])
 
-        harness.state.toggleFavorite(code: "NYP")
+        harness.state.send(.setFavorite(code: "NYP", isFavorite: true))
 
         #expect(harness.favoriteCodes == ["UCA", "ROC", "NYP"])
         #expect(harness.otherCodes == ["SYR"])
@@ -244,7 +277,7 @@ struct StationListStateTests {
                                        .nypFixture,
                                        .syrFixture])
 
-        harness.state.toggleFavorite(code: "ROC")
+        harness.state.send(.setFavorite(code: "ROC", isFavorite: false))
 
         #expect(harness.favoriteCodes == ["UCA"])
         #expect(harness.otherCodes == ["NYP", "ROC", "SYR"])
@@ -253,13 +286,12 @@ struct StationListStateTests {
             await harness.writes.writes == [[change("ROC", isFavorite: nil, nil)]]
         })
     }
-    @Test func theDatabaseEchoOfAMoveLeavesTheRowsAlone() async throws {
+    @Test func databaseEchoOfMoveLeavesRowsAlone() async throws {
         let harness = Harness()
         try await harness.start(with: [favorite(.ucaFixture, at: 0),
                                        favorite(.rocFixture, at: 1),
                                        .nypFixture])
-        harness.state.moveFavorite(code: "ROC",
-                                   by: -1)
+        harness.move("ROC", by: -1)
         let rowsAfterMove = harness.state.allRows
 
         // The observation reports what was just written.
@@ -270,5 +302,134 @@ struct StationListStateTests {
 
         #expect(harness.state.allRows == rowsAfterMove)
         #expect(harness.favoriteCodes == ["ROC", "UCA"])
+    }
+    // MARK: - Actions
+    @Test func repeatedSetFavoriteChangesNothingSecondTime() async throws {
+        let harness = Harness()
+        try await harness.start(with: [favorite(.ucaFixture, at: 0),
+                                       .nypFixture,
+                                       .syrFixture])
+
+        await harness.state.dispatch(.setFavorite(code: "NYP", isFavorite: true))
+        let rows = harness.state.allRows
+        await harness.state.dispatch(.setFavorite(code: "NYP", isFavorite: true))
+
+        #expect(harness.state.allRows == rows)
+        #expect(await harness.writes.writes == [[change("NYP", 1)]])
+    }
+    @Test func overlappingSetFavoritesEndWithLastValue() async throws {
+        let harness = Harness()
+        try await harness.start(with: [favorite(.ucaFixture, at: 0),
+                                       .nypFixture])
+
+        // Neither waits for the other, as two quick taps wouldn't.
+        let first = harness.state.send(.setFavorite(code: "NYP", isFavorite: true))
+        let second = harness.state.send(.setFavorite(code: "NYP", isFavorite: false))
+        #expect(harness.favoriteCodes == ["UCA"])
+        await first.value
+        await second.value
+
+        #expect(harness.favoriteCodes == ["UCA"])
+        #expect(harness.otherCodes == ["NYP"])
+        #expect(await harness.writes.writes.last == [change("NYP", isFavorite: nil, nil)])
+    }
+    @Test func favoriteOrderIgnoresCodesThatAreNotFavorites() async throws {
+        let harness = Harness()
+        try await harness.start(with: [favorite(.ucaFixture, at: 0),
+                                       favorite(.rocFixture, at: 1),
+                                       favorite(.syrFixture, at: 2),
+                                       .nypFixture])
+
+        // NYP isn't a favorite, XXX isn't a station, and UCA is left out.
+        harness.state.send(.setFavoriteOrder(["SYR", "NYP", "XXX", "ROC"]))
+
+        #expect(harness.favoriteCodes == ["SYR", "ROC", "UCA"])
+        #expect(harness.otherCodes == ["NYP"])
+    }
+    @Test func failedFavoriteWriteRevertsAndIsRecordedUntilNextSuccess() async throws {
+        let harness = Harness()
+        try await harness.start(with: [favorite(.ucaFixture, at: 0),
+                                       .nypFixture])
+        let observed = harness.state.allRows
+        await harness.writes.fail(true)
+
+        let write = harness.state.send(.setFavorite(code: "NYP", isFavorite: true))
+        #expect(harness.favoriteCodes == ["UCA", "NYP"])
+        await write.value
+
+        #expect(harness.state.allRows == observed)
+        #expect(harness.favoriteCodes == ["UCA"])
+        #expect(harness.state.favoritesWriteFailed)
+
+        await harness.writes.fail(false)
+        await harness.state.dispatch(.setFavorite(code: "NYP", isFavorite: true))
+        #expect(!harness.state.favoritesWriteFailed)
+        #expect(harness.favoriteCodes == ["UCA", "NYP"])
+    }
+    @Test func revertAndSyncOfSameValueGiveSameState() async throws {
+        let stations = [favorite(.ucaFixture, at: 0),
+                        .nypFixture]
+
+        // A write fails and the store goes back to what is stored.
+        let reverted = Harness()
+        try await reverted.start(with: stations)
+        await reverted.writes.fail(true)
+        await reverted.state.dispatch(.setFavorite(code: "NYP", isFavorite: true))
+
+        // A write lands, then another device undoes it and the sync arrives.
+        let synced = Harness()
+        try await synced.start(with: stations)
+        await synced.state.dispatch(.setFavorite(code: "NYP", isFavorite: true))
+        await synced.streams.yield(stations)
+        #expect(await synced.waitUntil {
+            synced.favoriteCodes == ["UCA"]
+        })
+
+        #expect(reverted.state.allRows == synced.state.allRows)
+        #expect(reverted.state.favoriteRows == synced.state.favoriteRows)
+        #expect(reverted.state.otherRows == synced.state.otherRows)
+    }
+    @Test func failedLoadIsRecordedUntilNextSuccess() async throws {
+        let harness = Harness()
+        await harness.fetchStations.fail(true)
+
+        await harness.state.dispatch(.load)
+        #expect(harness.state.loadFailed)
+
+        await harness.fetchStations.fail(false)
+        await harness.state.dispatch(.load)
+        #expect(!harness.state.loadFailed)
+    }
+    @Test func queryIsSetBeforeSendReturns() async throws {
+        let harness = Harness()
+        try await harness.start(with: [.ucaFixture, .nypFixture])
+
+        harness.state.send(.setQuery("utica"))
+        #expect(harness.state.query == "utica")
+
+        harness.state.send(.submitQuery)
+        #expect(await harness.waitUntil {
+            harness.state.filteredRows?.map(\.station.code) == ["UCA"]
+        })
+    }
+}
+
+struct FavoriteOrderHelperTests {
+    @Test func movingStopsAtBothEnds() {
+        let codes = ["UCA", "ROC", "SYR"]
+        #expect(codes.moving("SYR", by: -1) == ["UCA", "SYR", "ROC"])
+        #expect(codes.moving("UCA", by: -1) == codes)
+        #expect(codes.moving("SYR", by: 1) == codes)
+        #expect(codes.moving("UCA", toIndex: 3) == ["ROC", "SYR", "UCA"])
+        #expect(codes.moving("SYR", toIndex: 0) == ["SYR", "UCA", "ROC"])
+        #expect(codes.moving("NYP", by: 1) == codes)
+    }
+    @Test func movedElementsAreFewestThatExplainNewOrder() {
+        let codes = ["UCA", "ROC", "SYR", "NYP"]
+        #expect(codes.elementsMoved(from: codes).isEmpty)
+        #expect(["NYP", "UCA", "ROC", "SYR"].elementsMoved(from: codes) == ["NYP"])
+        #expect(["ROC", "SYR", "NYP", "UCA"].elementsMoved(from: codes) == ["UCA"])
+        #expect(["UCA", "SYR", "ROC", "NYP"].elementsMoved(from: codes).count == 1)
+        #expect(["NYP", "SYR", "ROC", "UCA"].elementsMoved(from: codes).count == 3)
     }
 }

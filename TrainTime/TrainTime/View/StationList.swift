@@ -3,19 +3,22 @@ import os
 import SwiftUI
 
 struct StationList: View {
-    /// The ways a favorite can be moved without dragging.
-    struct Reorder {
-        let isFirst: Bool
-        let isLast: Bool
-        let moveUp: @MainActor () -> Void
-        let moveDown: @MainActor () -> Void
-        let moveToTop: @MainActor () -> Void
-        let moveToBottom: @MainActor () -> Void
-    }
     struct Row: View {
         let row: StationRow
-        let action: @MainActor () -> Void
-        var reorder: Reorder?
+        /// Every favorite's code in the order shown, when this row is a
+        /// favorite that can be moved.
+        var favoriteCodes: [String]?
+        @Environment(\.dispatchStationListAction) private var dispatch
+        private var code: String {
+            row.station.code
+        }
+        private func toggleFavorite() {
+            dispatch.send(.setFavorite(code: code,
+                                       isFavorite: row.station.isFavorite != true))
+        }
+        private func move(_ order: [String]) {
+            dispatch.send(.setFavoriteOrder(order))
+        }
         var body: some View {
             VStack(alignment: .center) {
                 HStack(alignment: .center) {
@@ -41,21 +44,29 @@ struct StationList: View {
                 // the station rather than to a piece of it.
                 .accessibilityElement(children: .combine)
                 .accessibilityActions {
-                    if let reorder {
-                        if !reorder.isFirst {
-                            Button("Move Up", action: reorder.moveUp)
-                            Button("Move to Top", action: reorder.moveToTop)
+                    if let favoriteCodes {
+                        if favoriteCodes.first != code {
+                            Button("Move Up") {
+                                move(favoriteCodes.moving(code, by: -1))
+                            }
+                            Button("Move to Top") {
+                                move(favoriteCodes.moving(code, toIndex: 0))
+                            }
                         }
-                        if !reorder.isLast {
-                            Button("Move Down", action: reorder.moveDown)
-                            Button("Move to Bottom", action: reorder.moveToBottom)
+                        if favoriteCodes.last != code {
+                            Button("Move Down") {
+                                move(favoriteCodes.moving(code, by: 1))
+                            }
+                            Button("Move to Bottom") {
+                                move(favoriteCodes.moving(code, toIndex: favoriteCodes.count))
+                            }
                         }
                     }
                 }
 #if os(tvOS)
                 .contextMenu {
                     Button {
-                        action()
+                        toggleFavorite()
                     } label: {
                         if row.station.isFavorite == true {
                             Label("Unfavorite", systemImage: "star.fill")
@@ -63,23 +74,31 @@ struct StationList: View {
                             Label("Favorite", systemImage: "star")
                         }
                     }
-                    if let reorder {
+                    if let favoriteCodes {
                         Divider()
-                        Button("Move Up", systemImage: "arrow.up", action: reorder.moveUp)
-                            .disabled(reorder.isFirst)
-                        Button("Move Down", systemImage: "arrow.down", action: reorder.moveDown)
-                            .disabled(reorder.isLast)
-                        Button("Move to Top", systemImage: "arrow.up.to.line", action: reorder.moveToTop)
-                            .disabled(reorder.isFirst)
-                        Button("Move to Bottom", systemImage: "arrow.down.to.line", action: reorder.moveToBottom)
-                            .disabled(reorder.isLast)
+                        Button("Move Up", systemImage: "arrow.up") {
+                            move(favoriteCodes.moving(code, by: -1))
+                        }
+                            .disabled(favoriteCodes.first == code)
+                        Button("Move Down", systemImage: "arrow.down") {
+                            move(favoriteCodes.moving(code, by: 1))
+                        }
+                            .disabled(favoriteCodes.last == code)
+                        Button("Move to Top", systemImage: "arrow.up.to.line") {
+                            move(favoriteCodes.moving(code, toIndex: 0))
+                        }
+                            .disabled(favoriteCodes.first == code)
+                        Button("Move to Bottom", systemImage: "arrow.down.to.line") {
+                            move(favoriteCodes.moving(code, toIndex: favoriteCodes.count))
+                        }
+                            .disabled(favoriteCodes.last == code)
                     }
                 }
 #else
                 .swipeActions(edge: .leading,
                               allowsFullSwipe: true) {
                     Button {
-                        action()
+                        toggleFavorite()
                     } label: {
                         if row.station.isFavorite == true {
                             Image(systemName: "star.fill")
@@ -98,8 +117,19 @@ struct StationList: View {
     }
     var body: some View {
 //        let _ = Self._printChanges()
+        let favoriteCodes = state.favoriteRows.map(\.station.code)
         NavigationStack {
             List {
+                if state.loadFailed || state.favoritesWriteFailed {
+                    Section {
+                        if state.loadFailed {
+                            FailureNotice(text: "Couldn\u{2019}t refresh stations")
+                        }
+                        if state.favoritesWriteFailed {
+                            FailureNotice(text: "Couldn\u{2019}t save favorites")
+                        }
+                    }
+                }
                 if let filteredRows = state.filteredRows {
                     ForEach(filteredRows) { row in
                         stationRow(row)
@@ -114,11 +144,12 @@ struct StationList: View {
                     Section("Favorites") {
                         ForEach(state.favoriteRows) { row in
                             stationRow(row,
-                                       reorder: reorder(for: row))
+                                       favoriteCodes: favoriteCodes)
                         }
                             .onMove { source, destination in
-                                state.moveFavorites(fromOffsets: source,
-                                                    toOffset: destination)
+                                // The order as shown, with the move applied.
+                                state.send(.setFavoriteOrder(favoriteCodes.moving(fromOffsets: source,
+                                                                                  toOffset: destination)))
                             }
                     }
                     Section("Stations") {
@@ -133,16 +164,17 @@ struct StationList: View {
                                              component: state.component.makeStationComponent()))
                 }
                 .navigationTitle("Stations")
-                .searchable(text: $state.query,
+                .searchable(text: Binding(get: { state.query },
+                                          set: { state.send(.setQuery($0)) }),
                             prompt: "Search Stations")
                 .onSubmit(of: .search) {
-                    state.flush()
+                    state.send(.submitQuery)
                 }
                 .refreshable {
-                    try? await state.load()
+                    await state.dispatch(.load)
                 }
                 .task {
-                    try? await state.load()
+                    await state.dispatch(.load)
                 }
 #if !os(tvOS)
                 .toolbar {
@@ -151,15 +183,13 @@ struct StationList: View {
                     }
                 }
 #endif
+                .environment(\.dispatchStationListAction, StationListDispatch(state))
         }
     }
     private func stationRow(_ row: StationRow,
-                            reorder: Reorder? = nil) -> some View {
+                            favoriteCodes: [String]? = nil) -> some View {
         Row(row: row,
-            action: {
-                state.toggleFavorite(code: row.station.code)
-            },
-            reorder: reorder)
+            favoriteCodes: favoriteCodes)
             .background {
                 if !row.station.trainIdentifiers.isEmpty {
                     NavigationLink(value: row.station) {
@@ -168,15 +198,6 @@ struct StationList: View {
                         .opacity(0)
                 }
             }
-    }
-    private func reorder(for row: StationRow) -> Reorder {
-        let code = row.station.code
-        return Reorder(isFirst: state.favoriteRows.first?.id == row.id,
-                       isLast: state.favoriteRows.last?.id == row.id,
-                       moveUp: { state.moveFavorite(code: code, by: -1) },
-                       moveDown: { state.moveFavorite(code: code, by: 1) },
-                       moveToTop: { state.moveFavoriteToTop(code: code) },
-                       moveToBottom: { state.moveFavoriteToBottom(code: code) })
     }
 }
 

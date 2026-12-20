@@ -14,7 +14,12 @@ final class StationListState {
     /// Everything that isn't a favorite, by name.
     private(set) var otherRows: [StationRow] = []
     private(set) var filteredRows: [StationRow]?
-    var query: String = ""
+    private(set) var query: String = ""
+    /// True when the last attempt to refresh the stations failed.
+    private(set) var loadFailed = false
+    /// True when the last write of favorites failed. The rows have gone back
+    /// to what is stored.
+    private(set) var favoritesWriteFailed = false
     let component: StationListDependency
     init(component: StationListDependency) {
         self.component = component
@@ -33,7 +38,12 @@ final class StationListState {
             self.filteredRows = filteredRows
         }
     }
+    /// What the database last reported. A failed write goes back to this.
+    @ObservationIgnored private var observedRows: [StationRow] = []
+    /// The one path for state the store doesn't decide: the database
+    /// observation, a sync from another device, and a revert.
     private func update(allRows: [StationRow]) {
+        observedRows = allRows
         if self.allRows != allRows {
             Logger.viewState.debug("Update allRows")
             self.allRows = allRows
@@ -45,20 +55,48 @@ final class StationListState {
         rows.search(query: query)
     }
     @ObservationIgnored private var loadDebounce: Debounce<Void>?
-    func load() async throws {
-        Logger.viewState.debug("StationListState: load()")
-        await loadDebounce?.emit().value
+    // MARK: - Actions
+    /// The one way in for user intent. The action's state change is applied
+    /// before this returns, so the next render and its accessibility state
+    /// are already right. The task finishes when the effect does. A write
+    /// that a later action supersedes finishes early, and the later action's
+    /// task covers it.
+    @discardableResult
+    func send(_ action: StationListAction) -> Task<Void, Never> {
+        switch action {
+        case .load:
+            Logger.viewState.debug("StationListState: load")
+            return loadDebounce?.emit() ?? Task {}
+        case .setFavorite(let code, let isFavorite):
+            return setFavorite(code: code,
+                               isFavorite: isFavorite)
+        case .setFavoriteOrder(let codes):
+            return setFavoriteOrder(codes)
+        case .setQuery(let query):
+            if self.query != query {
+                self.query = query
+            }
+            return Task {}
+        case .submitQuery:
+            search.flush()
+            return Task {}
+        }
+    }
+    /// Sends `action` and returns when its effect finishes.
+    func dispatch(_ action: StationListAction) async {
+        await send(action).value
     }
     private func _load() async {
         do {
             try await observeDatabaseIfNeeded()
             try await component.stationsService.load()
+            loadFailed = false
         } catch {
             Logger.viewState.error("StationListState: load() error \(error)")
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                loadFailed = true
+            }
         }
-    }
-    func flush() {
-        search.flush()
     }
     // MARK: - Favorites
     private var favoritePositions: [FavoritePosition] {
@@ -67,96 +105,63 @@ final class StationListState {
                              sortOrder: $0.station.favoriteSortOrder)
         }
     }
-    /// Favorites or unfavorites a station. A new favorite goes to the end
-    /// of the favorites, the way Weather, Stocks and Clock add to their lists.
-    func toggleFavorite(code: String) {
-        if let index = favoriteRows.firstIndex(where: { $0.station.code == code }) {
+    /// Favorites or unfavorites a station. Does nothing when the station is
+    /// already as asked. A new favorite goes to the end of the favorites, the
+    /// way Weather, Stocks and Clock add to their lists.
+    private func setFavorite(code: String,
+                             isFavorite: Bool) -> Task<Void, Never> {
+        if !isFavorite, let index = favoriteRows.firstIndex(where: { $0.station.code == code }) {
             var favorites = favoriteRows
             let row = favorites.remove(at: index)
             var others = otherRows
             others.sortedInsert(row.updating(isFavorite: nil,
                                              sortOrder: nil))
-            apply(favorites: favorites,
-                  others: others,
-                  changes: [FavoritesOrdering.changeRemoving(code)])
-        } else if let index = otherRows.firstIndex(where: { $0.station.code == code }) {
+            return apply(favorites: favorites,
+                         others: others,
+                         changes: [FavoritesOrdering.changeRemoving(code)])
+        } else if isFavorite, let index = otherRows.firstIndex(where: { $0.station.code == code }) {
             var others = otherRows
             let row = others.remove(at: index)
             let changes = FavoritesOrdering.changes(adding: code,
                                                     to: favoritePositions)
-            apply(favorites: favoriteRows + [row.updating(isFavorite: true,
-                                                          sortOrder: nil)],
-                  others: others,
-                  changes: changes)
+            return apply(favorites: favoriteRows + [row.updating(isFavorite: true,
+                                                                 sortOrder: nil)],
+                         others: others,
+                         changes: changes)
         }
+        return Task {}
     }
-    /// Moves favorites the way `List.onMove` reports it.
-    func moveFavorites(fromOffsets source: IndexSet,
-                       toOffset destination: Int) {
-        guard source.allSatisfy(favoriteRows.indices.contains),
-              (0...favoriteRows.count).contains(destination) else {
-            return
+    /// Puts the favorites in `codes` order. Codes that aren't favorites are
+    /// ignored, and favorites the order leaves out keep their place after
+    /// the ones it names.
+    private func setFavoriteOrder(_ codes: [String]) -> Task<Void, Never> {
+        let current = favoriteRows.map(\.station.code)
+        let rowsByCode = Dictionary(favoriteRows.map { ($0.station.code, $0) },
+                                    uniquingKeysWith: { first, _ in first })
+        var seen: Set<String> = []
+        let named = codes.filter { rowsByCode[$0] != nil && seen.insert($0).inserted }
+        let order = named + current.filter { !seen.contains($0) }
+        guard order != current else {
+            return Task {}
         }
-        let moved = Set(source.map { favoriteRows[$0].station.code })
-        reorder(favorites: favoriteRows.moving(fromOffsets: source,
-                                               toOffset: destination),
-                moved: moved)
-    }
-    /// Moves one favorite up (negative) or down (positive) by `delta` rows,
-    /// stopping at the ends.
-    func moveFavorite(code: String,
-                      by delta: Int) {
-        guard let index = favoriteRows.firstIndex(where: { $0.station.code == code }) else {
-            return
-        }
-        let target = min(max(index + delta, 0), favoriteRows.count - 1)
-        moveFavorite(code: code,
-                     toIndex: target)
-    }
-    func moveFavoriteToTop(code: String) {
-        moveFavorite(code: code,
-                     toIndex: 0)
-    }
-    func moveFavoriteToBottom(code: String) {
-        moveFavorite(code: code,
-                     toIndex: favoriteRows.count - 1)
-    }
-    private func moveFavorite(code: String,
-                              toIndex target: Int) {
-        guard let index = favoriteRows.firstIndex(where: { $0.station.code == code }),
-              favoriteRows.indices.contains(target),
-              index != target else {
-            return
-        }
-        var favorites = favoriteRows
-        let row = favorites.remove(at: index)
-        favorites.insert(row,
-                         at: target)
-        reorder(favorites: favorites,
-                moved: [code])
-    }
-    private func reorder(favorites: [StationRow],
-                         moved: Set<String>) {
-        guard favorites != favoriteRows else {
-            return
-        }
+        let favorites = order.compactMap { rowsByCode[$0] }
         let changes = FavoritesOrdering.changes(
             for: favorites.map {
                 FavoritePosition(code: $0.station.code,
                                  sortOrder: $0.station.favoriteSortOrder)
             },
-            moved: moved
+            moved: order.elementsMoved(from: current)
         )
-        apply(favorites: favorites,
-              others: otherRows,
-              changes: changes)
+        return apply(favorites: favorites,
+                     others: otherRows,
+                     changes: changes)
     }
     /// Shows the change right away and persists it shortly after. Rows carry
     /// the positions being written so the database's echo compares equal and
     /// a second move before the write lands still sees current positions.
     private func apply(favorites: [StationRow],
                        others: [StationRow],
-                       changes: [StationUserDataChange]) {
+                       changes: [StationUserDataChange]) -> Task<Void, Never> {
         let sortOrders = Dictionary(changes.map { ($0.code, $0.sortOrder) },
                                     uniquingKeysWith: { first, _ in first })
         favoriteRows = favorites.map { row in
@@ -168,19 +173,19 @@ final class StationListState {
         }
         otherRows = others
         allRows = favoriteRows + otherRows
-        enqueue(changes)
+        return enqueue(changes)
     }
     // MARK: - Writing
     /// Changes waiting for the debounce, latest per station, in the order
     /// they were made.
     @ObservationIgnored private var pendingChanges: [StationUserDataChange] = []
     @ObservationIgnored private var writeDebounce: Debounce<Void>?
-    private func enqueue(_ changes: [StationUserDataChange]) {
+    private func enqueue(_ changes: [StationUserDataChange]) -> Task<Void, Never> {
         for change in changes {
             pendingChanges.removeAll { $0.code == change.code }
             pendingChanges.append(change)
         }
-        writeDebounce?.emit()
+        return writeDebounce?.emit() ?? Task {}
     }
     private func writePendingChanges() async {
         let changes = pendingChanges
@@ -191,8 +196,15 @@ final class StationListState {
         do {
             try await component.stationsService
                 .writeUserData(changes)
+            favoritesWriteFailed = false
         } catch {
             Logger.viewState.error("Failed to write user data for \(changes.map(\.code)) - \(error.localizedDescription)")
+            favoritesWriteFailed = true
+            // Changes made since this write started are still on their way.
+            // Their write ends in an observation or in this same revert.
+            if pendingChanges.isEmpty {
+                update(allRows: observedRows)
+            }
         }
     }
     // MARK: - Observation

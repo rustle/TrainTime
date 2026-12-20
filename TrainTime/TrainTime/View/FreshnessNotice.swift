@@ -40,6 +40,17 @@ struct FreshnessNotice: View {
     }
 }
 
+/// Says that something the user asked for didn't happen.
+struct FailureNotice: View {
+    let text: LocalizedStringKey
+    var body: some View {
+        Label(text,
+              systemImage: "exclamationmark.arrow.circlepath")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+}
+
 /// The age under a single stale row.
 struct TrainAgeLabel: View {
     let age: DataAge?
