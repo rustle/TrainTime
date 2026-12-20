@@ -47,9 +47,12 @@ struct StationView: View {
             // Declared here and not on the rows. A refresh can move a row to
             // another day or remove it, and the open detail has to survive that.
             .navigationDestination(for: TrainDestination.self) { destination in
-                TrainDetailScreen(state: state,
-                                  destination: destination)
+                // A pushed screen doesn't inherit this view's environment.
+                TrainDetailScreen(destination: destination,
+                                  currentRow: state.row(id: destination.row.id),
+                                  stationName: state.title)
                     .environment(\.calendar, state.component.calendar)
+                    .environment(\.dispatchStationAction, StationDispatch(state))
             }
             .navigationTitle(state.title)
 #if !os(tvOS)
@@ -76,7 +79,7 @@ struct StationView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task {
-                            try? await state.load(refreshStation: true)
+                            await state.dispatch(.refreshStation)
                         }
                     } label: {
                         Label("Refresh",
@@ -94,14 +97,15 @@ struct StationView: View {
                 }
             }
             .refreshable {
-                try? await state.load(refreshStation: true)
+                await state.dispatch(.refreshStation)
             }
             .task {
-                try? await state.load()
+                await state.dispatch(.load)
             }
             // The calendar every date in this screen is grouped and labelled
             // with, so the views agree with the timeline's day boundaries.
             .environment(\.calendar, state.component.calendar)
+            .environment(\.dispatchStationAction, StationDispatch(state))
     }
 }
 

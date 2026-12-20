@@ -18,20 +18,21 @@ struct TrainDestination: Hashable {
 /// Keeps a train's detail current with the station. When the station stops
 /// listing the train, the last known row stays on screen.
 struct TrainDetailScreen: View {
-    let state: StationViewState
+    /// The station's row for this train, or nil when it lists none.
+    let currentRow: TrainRow?
+    let stationName: String
     @State private var lastKnownRow: TrainRow
-    init(state: StationViewState,
-         destination: TrainDestination) {
-        self.state = state
+    init(destination: TrainDestination,
+         currentRow: TrainRow?,
+         stationName: String) {
+        self.currentRow = currentRow
+        self.stationName = stationName
         _lastKnownRow = State(initialValue: destination.row)
     }
     var body: some View {
-        let currentRow = state.row(id: lastKnownRow.id)
         TrainDetailView(row: currentRow ?? lastKnownRow,
-                        stationName: state.title,
-                        isListed: currentRow != nil) { row in
-            try? await state.refresh(train: row)
-        }
+                        stationName: stationName,
+                        isListed: currentRow != nil)
             .onChange(of: currentRow,
                       initial: true) { _, newRow in
                 if let newRow {
@@ -48,9 +49,9 @@ struct TrainDetailView: View {
     /// False once the station no longer lists this train. The row is then the
     /// last one known.
     var isListed: Bool = true
-    /// Refetches this one call. The row is a snapshot, so the refreshed
-    /// values arrive through the station's observation re-rendering this view.
-    var refresh: @MainActor (TrainRow) async -> Void = { _ in }
+    /// The refreshed values arrive as a new `row`, through the station's
+    /// observation.
+    @Environment(\.dispatchStationAction) private var dispatch
     private var train: Train {
         row.train
     }
@@ -145,7 +146,7 @@ struct TrainDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task {
-                            await refresh(row)
+                            await dispatch(.refreshTrain(trainID: train.trainID))
                         }
                     } label: {
                         Label("Refresh",
@@ -157,7 +158,7 @@ struct TrainDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
 #endif
             .refreshable {
-                await refresh(row)
+                await dispatch(.refreshTrain(trainID: train.trainID))
             }
     }
 }

@@ -158,7 +158,7 @@ struct StationViewStateTests {
     @Test func loadObservesTheStationAndItsTrainList() async throws {
         let harness = Harness()
 
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
 
         #expect(await harness.trainsStreams.requests == [
             .init(identifiers: TrainTime.Station.ucaFixture.trainIdentifiers,
@@ -172,7 +172,7 @@ struct StationViewStateTests {
     }
     @Test func changedTrainListRebuildsTheObservationAndDropsTheOldStream() async throws {
         let harness = Harness()
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
 
         // The station observation reports a new list.
         await harness.stationStreams.yield(TrainTime.Station(code: "UCA",
@@ -199,7 +199,7 @@ struct StationViewStateTests {
     }
     @Test func unchangedTrainListIsNotObservedTwice() async throws {
         let harness = Harness()
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
 
         await harness.stationStreams.yield(.ucaFixture)
         await harness.stationStreams.yield(.ucaFixture)
@@ -212,7 +212,7 @@ struct StationViewStateTests {
                                 trainIdentifiers: ["48-1", "63-2"])
         let harness = Harness(refreshedStation: refreshed)
 
-        try await harness.state.load(refreshStation: true)
+        await harness.state.dispatch(.refreshStation)
 
         // The observation follows the fetched list without waiting for the
         // station observation to deliver it.
@@ -226,19 +226,19 @@ struct StationViewStateTests {
         await harness.trainsStreams.failNext()
 
         // The failure is logged, not thrown, so the view keeps working.
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
         #expect(await harness.trainsStreams.requests.isEmpty)
 
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
         #expect(await harness.trainsStreams.requests.count == 1)
     }
     @Test func failedStationObservationIsRebuiltByTheNextLoad() async throws {
         let harness = Harness()
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
         #expect(await harness.stationStreams.requestCount == 1)
 
         await harness.stationStreams.fail()
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
 
         #expect(await harness.stationStreams.requestCount == 2)
         // And the new observation is live: a changed list still rebuilds trains.
@@ -250,7 +250,7 @@ struct StationViewStateTests {
     }
     @Test func nilStationKeepsTheObservationAlive() async throws {
         let harness = Harness()
-        try await harness.state.load()
+        await harness.state.dispatch(.load)
 
         // A stations refresh can briefly delete the row.
         await harness.stationStreams.yield(nil)
@@ -264,6 +264,25 @@ struct StationViewStateTests {
             await harness.trainsStreams.requests.count == 2
         })
         #expect(harness.state.station.trainIdentifiers == ["48-1"])
+    }
+    @Test func refreshTrainWritesThatTrainOnly() async throws {
+        let harness = Harness()
+
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+
+        let singles = await harness.writeTrains.singles
+        #expect(singles.map(\.0) == ["48-1"])
+        #expect(singles.map(\.1) == ["UCA"])
+        #expect(await harness.writeTrains.kept.isEmpty)
+    }
+    @Test func refreshTrainWorksWithoutListedRow() async throws {
+        let harness = Harness(station: TrainTime.Station(code: "UCA",
+                                                         trainIdentifiers: []))
+        #expect(harness.state.trains.isEmpty)
+
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+
+        #expect(await harness.writeTrains.singles.map(\.0) == ["48-1"])
     }
 }
 
@@ -310,8 +329,7 @@ private struct NavigationHarness {
         )
         window.makeKeyAndVisible()
     }
-    /// How many screens UIKit has on the stack, the station included.
-    var screenCount: Int {
+    private var navigationController: UINavigationController? {
         func find(_ controller: UIViewController?) -> UINavigationController? {
             guard let controller else {
                 return nil
@@ -321,7 +339,30 @@ private struct NavigationHarness {
             }
             return controller.children.lazy.compactMap(find).first
         }
-        return find(window.rootViewController)?.viewControllers.count ?? 0
+        return find(window.rootViewController)
+    }
+    /// How many screens UIKit has on the stack, the station included.
+    var screenCount: Int {
+        navigationController?.viewControllers.count ?? 0
+    }
+    /// How many rows the top screen's list has, which shows whether an open
+    /// detail picked up a change.
+    var topListItemCount: Int {
+        func find(_ view: UIView?) -> UICollectionView? {
+            guard let view else {
+                return nil
+            }
+            if let list = view as? UICollectionView {
+                return list
+            }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        guard let list = find(navigationController?.topViewController?.view) else {
+            return 0
+        }
+        return (0..<list.numberOfSections).reduce(0) { count, section in
+            count + list.numberOfItems(inSection: section)
+        }
     }
     /// Shows `train` at the station and opens its detail.
     func openDetail(of train: TrainAtStop) async throws {
@@ -355,6 +396,8 @@ struct StationNavigationTests {
         defer { host.close() }
         try await host.openDetail(of: train48AtUCA)
         let day = host.harness.state.timeline.days.first?.id
+        let itemCount = host.topListItemCount
+        try #require(itemCount > 0)
 
         let stop = train48AtUCA.stop
         let delayed = TrainAtStop(
@@ -372,6 +415,8 @@ struct StationNavigationTests {
         try await Task.sleep(for: .seconds(1))
 
         #expect(host.harness.state.timeline.days.first?.id != day)
+        // The delayed stop reports no arrival, so its row leaves the detail.
+        #expect(host.topListItemCount == itemCount - 1)
         #expect(host.navigation.path.count == 1)
         #expect(host.screenCount == 2)
     }
@@ -380,6 +425,8 @@ struct StationNavigationTests {
         let host = try NavigationHarness(mode: mode)
         defer { host.close() }
         try await host.openDetail(of: train48AtUCA)
+        let itemCount = host.topListItemCount
+        try #require(itemCount > 0)
 
         await host.harness.trainsStreams.yield([],
                                                toRequest: 0)
@@ -390,5 +437,7 @@ struct StationNavigationTests {
 
         #expect(host.navigation.path.count == 1)
         #expect(host.screenCount == 2)
+        // Everything that was there, plus the notice.
+        #expect(host.topListItemCount == itemCount + 1)
     }
 }

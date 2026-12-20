@@ -40,7 +40,18 @@ final class StationViewState {
     // Might make one service that packs up the two to clean this up.
     private let loadQueue = SerialQueueThrowing()
     private var loadDebounce: Debounce<Bool>?
-    func load(refreshStation: Bool = false) async throws {
+    /// The one way in for user intent. Returns when the effect finishes.
+    func dispatch(_ action: StationAction) async {
+        switch action {
+        case .load:
+            await load(refreshStation: false)
+        case .refreshStation:
+            await load(refreshStation: true)
+        case .refreshTrain(let trainID):
+            await refresh(trainID: trainID)
+        }
+    }
+    private func load(refreshStation: Bool) async {
         Logger.viewState.debug("StationViewState: load(refreshStation: \(refreshStation))")
         // Might be nice to have refreshStation latch during debounce
         await loadDebounce?.emit(value: refreshStation).value
@@ -84,13 +95,18 @@ final class StationViewState {
     }
     /// Refetches one call only, for a pull to refresh on that train's detail.
     /// The database observation publishes the result like any other write.
-    func refresh(train row: TrainRow) async throws {
-        Logger.viewState.debug("StationViewState: refresh(train: \(row.id))")
-        try await loadQueue
-            .enqueue { [trainService=self.component.trainService] _ in
-                try await trainService.load(identifier: row.train.trainID,
-                                            at: row.stop.code)
-            }
+    private func refresh(trainID: String) async {
+        Logger.viewState.debug("StationViewState: refresh(trainID: \(trainID))")
+        let stationCode = station.code
+        do {
+            try await loadQueue
+                .enqueue { [trainService=self.component.trainService] _ in
+                    try await trainService.load(identifier: trainID,
+                                                at: stationCode)
+                }
+        } catch {
+            Logger.viewState.error("StationViewState: refresh(trainID:) error \(error)")
+        }
     }
     private var stationTask: Task<Void, any Error>?
     private var trainsTask: Task<Void, any Error>?
