@@ -39,8 +39,12 @@ struct Station: Codable, Equatable, Hashable, Sendable, CustomDebugStringConvert
         return lines.joined(separator: "\n")
 #endif
     }
-    ///
+    /// Nil when the feed has no name, which includes a blank one.
     let name: String?
+    /// What to call the station on screen. Never blank.
+    var displayName: String {
+        name ?? city ?? code
+    }
     ///
     let code: String
     ///
@@ -72,7 +76,8 @@ struct Station: Codable, Equatable, Hashable, Sendable, CustomDebugStringConvert
     // MARK: - Search
     ///
     let normalizedCode: String
-    ///
+    /// The name as searched and sorted. Follows `displayName` to the city
+    /// when there is no name, so the station sorts where it is shown.
     let normalizedName: String?
     ///
     let normalizedCity: String?
@@ -99,52 +104,52 @@ struct Station: Codable, Equatable, Hashable, Sendable, CustomDebugStringConvert
          city: String? = nil,
          zip: String? = nil,
          trainIdentifiers: [String]) {
-        self.name = name
+        self.name = name.nonBlank
         self.code = code
         self.tz = tz
         self.lat = lat
         self.lon = lon
         self.address1 = address1
         self.address2 = address2
-        self.city = city
+        self.city = city.nonBlank
         self.zip = zip
         self.trainIdentifiers = trainIdentifiers
         normalizedCode = code.normalized
-        normalizedName = name?.normalized
-        normalizedCity = city?.normalized
+        normalizedName = (self.name ?? self.city)?.normalized
+        normalizedCity = self.city?.normalized
         isFavorite = nil
         favoriteSortOrder = nil
         formattedPostalAddress = Self.formattedPostalAddress(address1: address1,
                                                              address2: address2,
-                                                             city: city,
+                                                             city: self.city,
                                                              zip: zip)
     }
     /// init for mapping from Amtrak.StationMetadata
     init(stationMetadata: StationMetadata) {
-        name = stationMetadata.name
+        name = stationMetadata.name.nonBlank
         code = stationMetadata.code
         tz = stationMetadata.tz
         lat = stationMetadata.lat
         lon = stationMetadata.lon
         address1 = stationMetadata.address1
         address2 = stationMetadata.address2
-        city = stationMetadata.city
+        city = stationMetadata.city.nonBlank
         zip = stationMetadata.zip
         trainIdentifiers = stationMetadata.trains
         normalizedCode = code.normalized
-        normalizedName = name?.normalized
-        normalizedCity = city?.normalized
+        normalizedName = (self.name ?? self.city)?.normalized
+        normalizedCity = self.city?.normalized
         isFavorite = nil
         favoriteSortOrder = nil
         formattedPostalAddress = Self.formattedPostalAddress(address1: address1,
                                                              address2: address2,
-                                                             city: city,
+                                                             city: self.city,
                                                              zip: zip)
     }
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.name = try container.decodeIfPresent(String.self,
-                                                  forKey: .name)
+                                                  forKey: .name).nonBlank
         self.code = try container.decode(String.self,
                                          forKey: .code)
         self.tz = try container.decodeIfPresent(String.self,
@@ -158,19 +163,19 @@ struct Station: Codable, Equatable, Hashable, Sendable, CustomDebugStringConvert
         self.address2 = try container.decodeIfPresent(String.self,
                                                       forKey: .address2)
         self.city = try container.decodeIfPresent(String.self,
-                                                  forKey: .city)
+                                                  forKey: .city).nonBlank
         self.zip = try container.decodeIfPresent(String.self,
                                                  forKey: .zip)
         self.trainIdentifiers = try container.decode([String].self,
                                                      forKey: .trainIdentifiers)
         normalizedCode = code.normalized
-        normalizedName = name?.normalized
-        normalizedCity = city?.normalized
+        normalizedName = (self.name ?? self.city)?.normalized
+        normalizedCity = self.city?.normalized
         isFavorite = nil
         favoriteSortOrder = nil
         formattedPostalAddress = Self.formattedPostalAddress(address1: address1,
                                                              address2: address2,
-                                                             city: city,
+                                                             city: self.city,
                                                              zip: zip)
     }
 }

@@ -19,7 +19,7 @@ struct StationLocationView: View {
                 let map = Map(initialPosition: .region(region),
                               interactionModes: []) {
                     Marker(
-                        station.name ?? station.code,
+                        station.displayName,
                         coordinate: coordinate
                     )
                 }
@@ -31,7 +31,7 @@ struct StationLocationView: View {
                 Button {
                     let placemark = MKPlacemark(coordinate: coordinate)
                     let mapItem = MKMapItem(placemark: placemark)
-                    mapItem.name = station.name ?? station.code
+                    mapItem.name = station.displayName
                     mapItem.openInMaps()
                 } label: {
                     map
@@ -40,7 +40,7 @@ struct StationLocationView: View {
 #endif
             }
         }
-        .navigationTitle(station.name ?? station.code)
+        .navigationTitle(station.displayName)
     }
 }
 

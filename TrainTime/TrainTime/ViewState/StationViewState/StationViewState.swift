@@ -9,7 +9,7 @@ import SwiftConcurrencySerialQueue
 final class StationViewState {
     private(set) var station: Station
     var title: String {
-        station.name ?? station.code
+        station.displayName
     }
     private(set) var trains: [TrainRow] = [] {
         didSet {

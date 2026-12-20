@@ -28,7 +28,7 @@ final class StationRow: Identifiable, Comparable, Hashable, Sendable, CustomDebu
     }
     // MARK: - Init
     init(station: Station) {
-        title = station.name ?? station.code
+        title = station.displayName
         id = station.code + station.trainIdentifiers.joined()
         self.station = station
         searchDocument = StationSearch.Document(station: station)
