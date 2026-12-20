@@ -55,6 +55,9 @@ struct TrainTimelineView: View {
 
     private struct Entry: View {
         let row: TrainRow
+        let isStale: Bool
+        /// Set when the entry has to show its own age.
+        let age: DataAge?
         let isFirst: Bool
         let isLast: Bool
         var body: some View {
@@ -77,9 +80,11 @@ struct TrainTimelineView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         HStack(spacing: 8) {
-                            TrainStatusBadge(row: row)
+                            TrainStatusBadge(row: row,
+                                             isStale: isStale)
                             TrainPlatformLabel(row: row)
                         }
+                        TrainAgeLabel(age: age)
                     }
                         .padding(.vertical, 8)
                     Spacer(minLength: 0)
@@ -126,6 +131,7 @@ struct TrainTimelineView: View {
     private struct DaySection: View {
         @Environment(\.calendar) private var calendar
         let day: TrainTimeline.Day
+        let freshness: StationFreshness
         let now: Date
         /// Where the current time falls among the day's calls, when the day is
         /// the one in progress.
@@ -144,6 +150,8 @@ struct TrainTimelineView: View {
                         NowMarker(now: now)
                     }
                     Entry(row: row,
+                          isStale: freshness.isStale(row.id),
+                          age: freshness.rowAges[row.id],
                           isFirst: index == 0,
                           isLast: index == day.rows.count - 1)
                         .id(row.id)
@@ -175,6 +183,7 @@ struct TrainTimelineView: View {
     // MARK: - Timeline
 
     let timeline: TrainTimeline
+    let freshness: StationFreshness
     @State private var now: Date = .now
     var body: some View {
         ScrollViewReader { proxy in
@@ -184,6 +193,7 @@ struct TrainTimelineView: View {
                            pinnedViews: [.sectionHeaders]) {
                     ForEach(timeline.days) { day in
                         DaySection(day: day,
+                                   freshness: freshness,
                                    now: now)
                     }
                 }
@@ -210,13 +220,12 @@ struct TrainTimelineView: View {
 
 #if DEBUG
 #Preview {
+    let rows = TrainRow.previewRows(calendar: PreviewAppComponent.calendar)
     NavigationStack {
-        TrainTimelineView(
-            timeline: TrainTimeline(
-                rows: TrainRow.previewRows(
-                    calendar: PreviewAppComponent.calendar),
-                calendar: PreviewAppComponent.calendar)
-        )
+        TrainTimelineView(timeline: TrainTimeline(rows: rows,
+                                                  calendar: PreviewAppComponent.calendar),
+                          freshness: StationFreshness(rows: rows,
+                                                      policy: PreviewAppComponent.staleness))
             .navigationTitle("Utica")
     }
         .environment(\.calendar, PreviewAppComponent.calendar)

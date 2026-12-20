@@ -75,6 +75,23 @@ private struct TestFetchStationProvider: FetchStationProvider {
     }
 }
 
+/// Answers like `TestAPIService` until told to fail some trains.
+private actor SwitchableFetchTrainProvider: FetchTrainProvider {
+    private var failing: Set<String> = []
+    private let wrapped = TestAPIService()
+    func fail(_ identifiers: Set<String>) {
+        failing = identifiers
+    }
+    func fetchTrain(identifier: String,
+                    at stop: String) async throws -> TrainAtStop {
+        guard !failing.contains(identifier) else {
+            throw TestFailingAPIService.Failure.transient
+        }
+        return try await wrapped.fetchTrain(identifier: identifier,
+                                            at: stop)
+    }
+}
+
 private struct NoopWriteStationProvider: WriteStationProvider {
     func writeStation(_: TrainTime.Station) async throws {}
 }
@@ -104,6 +121,7 @@ private struct Harness {
     let stationStreams = TestStationStreamProvider()
     let trainsStreams = TestTrainsStreamProvider()
     let writeTrains = RecordingWriteTrainsProvider()
+    let fetchTrain = SwitchableFetchTrainProvider()
     let state: StationViewState
     /// - Parameters:
     ///   - station: What the view starts with, as if handed over from the list.
@@ -117,11 +135,14 @@ private struct Harness {
                 stationStreamProvider: stationStreams
             ),
             trainService: TrainService(
-                fetchTrainProvider: TestAPIService(),
+                fetchTrainProvider: fetchTrain,
                 writeTrainsProvider: writeTrains,
-                trainsStreamProvider: trainsStreams
+                trainsStreamProvider: trainsStreams,
+                now: { .now }
             ),
-            calendar: .current
+            calendar: .current,
+            staleness: StalenessPolicy(staleAfter: StalenessPolicy.standardInterval,
+                                       now: { .now })
         )
         state = StationViewState(station: station,
                                  component: component)
@@ -148,7 +169,8 @@ private struct Harness {
 
 private let train48AtUCA = TrainAtStop(
     train: .train48Fixture,
-    stop: [Stop].train48StopsFixture.first { $0.code == "UCA" }!
+    stop: [Stop].train48StopsFixture.first { $0.code == "UCA" }!,
+    fetchedAt: .now
 )
 
 // MARK: - Tests
@@ -284,6 +306,46 @@ struct StationViewStateTests {
 
         #expect(await harness.writeTrains.singles.map(\.0) == ["48-1"])
     }
+    @Test func failedTrainRefreshIsRecordedUntilItSucceeds() async throws {
+        let harness = Harness()
+        await harness.fetchTrain.fail(["48-1"])
+
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+        #expect(harness.state.failedTrainIDs == ["48-1"])
+        #expect(!harness.state.stationRefreshFailed)
+        #expect(await harness.writeTrains.singles.isEmpty)
+
+        await harness.fetchTrain.fail([])
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+        #expect(harness.state.failedTrainIDs.isEmpty)
+    }
+    @Test func stationLoadClearsFailureOfTrainItUpdates() async throws {
+        let harness = Harness()
+        await harness.fetchTrain.fail(["48-1"])
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+        #expect(harness.state.failedTrainIDs == ["48-1"])
+
+        await harness.fetchTrain.fail([])
+        await harness.state.dispatch(.load)
+        #expect(harness.state.failedTrainIDs.isEmpty)
+    }
+    @Test func stationRefreshFailsOnlyWhenEveryTrainFails() async throws {
+        let harness = Harness()
+
+        // Some trains failing leaves them to age, it doesn't fail the station.
+        await harness.fetchTrain.fail(["48-1"])
+        await harness.state.dispatch(.refreshStation)
+        #expect(!harness.state.stationRefreshFailed)
+        #expect(harness.state.failedTrainIDs.isEmpty)
+
+        await harness.fetchTrain.fail(Set(TrainTime.Station.ucaFixture.trainIdentifiers))
+        await harness.state.dispatch(.refreshStation)
+        #expect(harness.state.stationRefreshFailed)
+
+        await harness.fetchTrain.fail([])
+        await harness.state.dispatch(.refreshStation)
+        #expect(!harness.state.stationRefreshFailed)
+    }
 }
 
 // MARK: - Navigation
@@ -405,7 +467,8 @@ struct StationNavigationTests {
             stop: Stop(code: stop.code,
                        schArr: stop.schArr,
                        schDep: stop.schDep,
-                       dep: stop.schDep.addingTimeInterval(24 * 60 * 60))
+                       dep: stop.schDep.addingTimeInterval(24 * 60 * 60)),
+            fetchedAt: .now
         )
         await host.harness.trainsStreams.yield([delayed],
                                                toRequest: 0)
@@ -439,5 +502,19 @@ struct StationNavigationTests {
         #expect(host.screenCount == 2)
         // Everything that was there, plus the notice.
         #expect(host.topListItemCount == itemCount + 1)
+    }
+    @Test func openDetailShowsFailedRefresh() async throws {
+        let host = try NavigationHarness(mode: .list)
+        defer { host.close() }
+        try await host.openDetail(of: train48AtUCA)
+        let itemCount = host.topListItemCount
+        try #require(itemCount > 0)
+
+        await host.harness.fetchTrain.fail(["48-1"])
+        await host.harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+        #expect(host.harness.state.failedTrainIDs == ["48-1"])
+        #expect(await host.harness.waitUntil {
+            host.topListItemCount == itemCount + 1
+        })
     }
 }

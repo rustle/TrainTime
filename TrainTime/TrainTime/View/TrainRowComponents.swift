@@ -38,7 +38,12 @@ struct TrainDepartureTime: View {
 /// On time, minutes late, or departed.
 struct TrainStatusBadge: View {
     let row: TrainRow
+    /// A stale status loses its color, so an old "On time" doesn't reassure.
+    var isStale: Bool = false
     private var tint: Color {
+        guard !isStale else {
+            return .secondary
+        }
         switch row.progress {
         case .departed:
             return .secondary

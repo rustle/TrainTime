@@ -9,9 +9,12 @@ struct TrainRow: Identifiable, Sendable, Comparable {
     let id: String
     let train: Train
     let stop: Stop
+    /// When this call was last fetched. Nil when that was never recorded.
+    let fetchedAt: Date?
     init(trainAtStop: TrainAtStop) {
         self.train = trainAtStop.train
         self.stop = trainAtStop.stop
+        self.fetchedAt = trainAtStop.fetchedAt
         self.id = train.trainID + stop.code
     }
 }

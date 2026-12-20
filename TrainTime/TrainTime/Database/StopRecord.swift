@@ -12,6 +12,7 @@ extension StopRecord: TableRecord {
         static let dep = Column("dep")
         static let platform = Column("platform")
         static let status = Column("status")
+        static let fetchedAt = Column("fetchedAt")
     }
 }
 
@@ -21,11 +22,14 @@ struct StopRecord {
     let trainID: String
     let stationCode: String
     let stop: Stop
+    /// When this call was last fetched from the API.
+    let fetchedAt: Date?
 
-    init(trainID: String, stationCode: String, stop: Stop) {
+    init(trainID: String, stationCode: String, stop: Stop, fetchedAt: Date?) {
         self.trainID = trainID
         self.stationCode = stationCode
         self.stop = stop
+        self.fetchedAt = fetchedAt
     }
 }
 
@@ -46,6 +50,7 @@ extension StopRecord: FetchableRecord {
         trainID = row[Columns.trainID]
         stationCode = row[Columns.stationCode]
         stop = try Stop(row: row)
+        fetchedAt = row[Columns.fetchedAt]
     }
 }
 
@@ -59,5 +64,6 @@ extension StopRecord: PersistableRecord {
         container["dep"] = stop.dep
         container["platform"] = stop.platform
         container["status"] = stop.status
+        container["fetchedAt"] = fetchedAt
     }
 }

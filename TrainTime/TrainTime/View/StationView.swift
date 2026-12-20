@@ -23,7 +23,8 @@ enum StationViewMode: String, CaseIterable, Identifiable, Sendable {
 struct StationView: View {
     @AppStorage("StationViewMode") private var mode: StationViewMode = .list
     @State var state: StationViewState
-    var body: some View {
+    private func content(freshness: StationFreshness,
+                         refreshFailed: Bool) -> some View {
         Group {
             if state.timeline.isEmpty {
 #if os(tvOS)
@@ -38,19 +39,59 @@ struct StationView: View {
             } else {
                 switch mode {
                 case .list:
-                    TrainListView(timeline: state.timeline)
+                    TrainListView(timeline: state.timeline,
+                                  freshness: freshness)
                 case .timeline:
-                    TrainTimelineView(timeline: state.timeline)
+                    TrainTimelineView(timeline: state.timeline,
+                                      freshness: freshness)
                 }
             }
+        }
+            .safeAreaInset(edge: .top) {
+                VStack(alignment: .leading,
+                       spacing: 0) {
+                    Picker("View", selection: $mode) {
+                        ForEach(StationViewMode.allCases) { mode in
+                            Text(mode.title)
+                                .tag(mode)
+                        }
+                    }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+                    FreshnessNotice(age: freshness.stationAge,
+                                    refreshFailed: refreshFailed)
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+                }
+#if os(tvOS)
+                    .background(.regularMaterial)
+#else
+                    .background(.bar)
+#endif
+            }
+    }
+    var body: some View {
+        let rows = state.trains
+        let refreshFailed = state.stationRefreshFailed
+        let failedTrainIDs = state.failedTrainIDs
+        FreshnessTicker {
+            content(freshness: StationFreshness(rows: rows,
+                                                policy: state.component.staleness),
+                    refreshFailed: refreshFailed)
         }
             // Declared here and not on the rows. A refresh can move a row to
             // another day or remove it, and the open detail has to survive that.
             .navigationDestination(for: TrainDestination.self) { destination in
                 // A pushed screen doesn't inherit this view's environment.
-                TrainDetailScreen(destination: destination,
-                                  currentRow: state.row(id: destination.row.id),
-                                  stationName: state.title)
+                FreshnessTicker {
+                    let row = state.row(id: destination.row.id)
+                    TrainDetailScreen(destination: destination,
+                                      currentRow: row,
+                                      stationName: state.title,
+                                      age: row.flatMap { state.component.staleness.staleAge(of: $0.fetchedAt) },
+                                      refreshFailed: failedTrainIDs.contains(destination.row.train.trainID))
+                }
                     .environment(\.calendar, state.component.calendar)
                     .environment(\.dispatchStationAction, StationDispatch(state))
             }
@@ -58,22 +99,6 @@ struct StationView: View {
 #if !os(tvOS)
             .navigationBarTitleDisplayMode(.inline)
 #endif
-            .safeAreaInset(edge: .top) {
-                Picker("View", selection: $mode) {
-                    ForEach(StationViewMode.allCases) { mode in
-                        Text(mode.title)
-                            .tag(mode)
-                    }
-                }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-#if os(tvOS)
-                    .background(.regularMaterial)
-#else
-                    .background(.bar)
-#endif
-            }
             .toolbar {
 #if os(tvOS)
                 ToolbarItem(placement: .topBarTrailing) {

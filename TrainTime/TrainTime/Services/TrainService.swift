@@ -1,4 +1,5 @@
 import Amtrak
+import Foundation
 import GRDB
 import os
 
@@ -17,18 +18,44 @@ struct FetchedTrainsAtStop: Sendable {
     /// station. Transient failures are *not* listed here, so their persisted
     /// stops survive until the API says otherwise.
     var departedIdentifiers: Set<String> = []
+    /// Identifiers that could not be fetched, after retries.
+    var failedIdentifiers: Set<String> = []
+}
+
+/// What a station's batch load did for each train it asked about.
+struct TrainsLoadResult: Sendable, Equatable {
+    var updated: Set<String> = []
+    var departed: Set<String> = []
+    var failed: Set<String> = []
+    /// True when there were trains to fetch and the API answered for none.
+    var isTotalFailure: Bool {
+        !failed.isEmpty && updated.isEmpty && departed.isEmpty
+    }
+}
+
+/// What a single train's load did.
+enum TrainLoadResult: Sendable, Equatable {
+    case updated
+    /// The train no longer calls at the station, so its stop was dropped.
+    case departed
+    /// The fetch failed after retries. What was stored is unchanged.
+    case failed
 }
 
 struct FetchTrainsProvider: Sendable {
     let fetchTrainProvider: FetchTrainProvider
-    init(fetchTrainProvider: FetchTrainProvider) {
+    /// Stamps each fetched train, so its age can be shown later.
+    let now: @Sendable () -> Date
+    init(fetchTrainProvider: FetchTrainProvider,
+         now: @escaping @Sendable () -> Date) {
         self.fetchTrainProvider = fetchTrainProvider
+        self.now = now
     }
     enum FetchOutcome: Sendable {
         case fetched(TrainAtStop)
         /// The train exists but no longer calls at the requested station.
         case departed(String)
-        case failed
+        case failed(String)
     }
     func fetchTrain(identifier: String,
                     at stop: String) async throws -> FetchOutcome {
@@ -36,8 +63,10 @@ struct FetchTrainsProvider: Sendable {
             return try await withRetry(attempts: 3,
                                        initialBackoff: .milliseconds(500)) { _ in
                 do {
-                    return .fetched(try await fetchTrainProvider.fetchTrain(identifier: identifier,
-                                                                            at: stop))
+                    var train = try await fetchTrainProvider.fetchTrain(identifier: identifier,
+                                                                        at: stop)
+                    train.fetchedAt = now()
+                    return .fetched(train)
                 } catch AmtrakClientError.noStationFound {
                     // Deterministic, not transient: returning short-circuits the retry.
                     return .departed(identifier)
@@ -51,7 +80,7 @@ struct FetchTrainsProvider: Sendable {
             throw CancellationError()
         } catch {
             Logger.service.error("Failed to fetch train \(identifier) after retries: \(error)")
-            return .failed
+            return .failed(identifier)
         }
     }
     func fetchTrains(batchSize: Int,
@@ -79,8 +108,8 @@ struct FetchTrainsProvider: Sendable {
                     result.trains.append(train)
                 case .departed(let id):
                     result.departedIdentifiers.insert(id)
-                case .failed:
-                    break
+                case .failed(let id):
+                    result.failedIdentifiers.insert(id)
                 }
                 addNextTask()
             }
@@ -116,7 +145,8 @@ extension DatabasePool: WriteTrainsProvider {
             try train.train.upsert(db)
             try StopRecord(trainID: train.train.trainID,
                            stationCode: train.stop.code,
-                           stop: train.stop)
+                           stop: train.stop,
+                           fetchedAt: train.fetchedAt)
                 .upsert(db)
         }
     }
@@ -134,7 +164,8 @@ extension DatabasePool: WriteTrainsProvider {
                 try train.train.upsert(db)
                 try StopRecord(trainID: train.train.trainID,
                                stationCode: train.stop.code,
-                               stop: train.stop)
+                               stop: train.stop,
+                               fetchedAt: train.fetchedAt)
                     .upsert(db)
             }
         }
@@ -158,7 +189,7 @@ extension DatabasePool: TrainsStreamProvider {
                         .aliased(stopAlias)
                         .filter(StopRecord.Columns.stationCode == stop)
                         .order(stopAlias[StopRecord.Columns.schArr])
-                        .forKey("stop")
+                        .forKey(TrainAtStop.stopKey)
                     )
                 return try TrainAtStop
                     .fetchAll(db,
@@ -174,8 +205,10 @@ struct TrainService: Sendable {
     let trainsStreamProvider: TrainsStreamProvider
     init(fetchTrainProvider: FetchTrainProvider,
          writeTrainsProvider: WriteTrainsProvider,
-         trainsStreamProvider: TrainsStreamProvider) {
-        self.fetchTrainsProvider = .init(fetchTrainProvider: fetchTrainProvider)
+         trainsStreamProvider: TrainsStreamProvider,
+         now: @escaping @Sendable () -> Date) {
+        self.fetchTrainsProvider = .init(fetchTrainProvider: fetchTrainProvider,
+                                         now: now)
         self.writeTrainsProvider = writeTrainsProvider
         self.trainsStreamProvider = trainsStreamProvider
     }
@@ -186,15 +219,16 @@ struct TrainService: Sendable {
         self.writeTrainsProvider = writeTrainsProvider
         self.trainsStreamProvider = trainsStreamProvider
     }
+    @discardableResult
     func load(batchSize: Int = 3,
               identifiers: [String],
-              at stop: String) async throws {
+              at stop: String) async throws -> TrainsLoadResult {
         guard !identifiers.isEmpty else {
             // Nothing to fetch, and nothing to keep either: writing an empty
             // `keeping` set would delete every stop cached for this station.
             // An empty list mostly means the station's detail hasn't been
             // fetched yet, not that it serves no trains.
-            return
+            return TrainsLoadResult()
         }
         let result = try await fetchTrainsProvider
             .fetchTrains(batchSize: batchSize,
@@ -205,25 +239,31 @@ struct TrainService: Sendable {
         try await writeTrainsProvider.writeTrainAtStop(result.trains,
                                                        at: stop,
                                                        keeping: liveIdentifiers)
+        return TrainsLoadResult(updated: Set(result.trains.map(\.train.trainID)),
+                                departed: result.departedIdentifiers,
+                                failed: result.failedIdentifiers)
     }
     /// Refreshes a single train's call at `stop`, for a pull to refresh on
     /// that train alone. Unlike `load`, other trains' stops are never touched:
     /// this isn't a statement about the station's whole list.
+    @discardableResult
     func load(identifier: String,
-              at stop: String) async throws {
+              at stop: String) async throws -> TrainLoadResult {
         switch try await fetchTrainsProvider.fetchTrain(identifier: identifier,
                                                         at: stop) {
         case .fetched(let train):
             try await writeTrainsProvider.writeTrainAtStop(train,
                                                            identifier: identifier,
                                                            at: stop)
+            return .updated
         case .departed:
             try await writeTrainsProvider.writeTrainAtStop(nil,
                                                            identifier: identifier,
                                                            at: stop)
+            return .departed
         case .failed:
-            // Transient; keep what's persisted, as the batch load does.
-            break
+            // Transient. Keep what's persisted, as the batch load does.
+            return .failed
         }
     }
     func trains(identifiers: [String],

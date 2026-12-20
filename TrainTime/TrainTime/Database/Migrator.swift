@@ -119,6 +119,13 @@ actor CacheMigrator: Migrator {
                 t.column(Train.Columns.alerts.name, .blob).notNull()
             }
         }
+        // Stops from before this column have no fetch time and count as stale
+        // until they are fetched again.
+        migrator.registerMigration("cache-v3") { db in
+            try db.alter(table: StopRecord.databaseTableName) { t in
+                t.add(column: StopRecord.Columns.fetchedAt.name, .datetime)
+            }
+        }
         try migrator.migrate(pool)
         state = .done
     }

@@ -21,7 +21,8 @@ extension TrainRow {
                  arr: Date? = nil,
                  dep: Date? = nil,
                  platform: String? = nil,
-                 status: StopStatus? = nil) -> TrainRow {
+                 status: StopStatus? = nil,
+                 minutesSinceFetch: Double = 0) -> TrainRow {
             let date = Date.now
             return TrainRow(
                 trainAtStop: TrainAtStop(
@@ -40,7 +41,8 @@ extension TrainRow {
                                arr: arr,
                                dep: dep,
                                platform: platform,
-                               status: status)
+                               status: status),
+                    fetchedAt: date.addingTimeInterval(-minutesSinceFetch * 60)
                 )
             )
         }
@@ -75,7 +77,8 @@ extension TrainRow {
                 destName: "New York City",
                 schArr: time(17, 32),
                 schDep: time(17, 35),
-                status: .enroute),
+                status: .enroute,
+                minutesSinceFetch: 12),
             row(routeName: "Lake Shore Limited",
                 trainNum: "49",
                 destName: "Chicago",

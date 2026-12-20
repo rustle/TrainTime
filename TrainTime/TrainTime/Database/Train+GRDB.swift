@@ -117,4 +117,15 @@ extension Train: PersistableRecord {
 }
 
 extension TrainAtStop: FetchableRecord {
+    /// The key the joined stop is fetched under.
+    static let stopKey = "stop"
+    init(row: Row) throws {
+        guard let stopRow = row.scopes[Self.stopKey] else {
+            throw DatabaseError(message: "TrainAtStop fetched without its stop")
+        }
+        let record = try StopRecord(row: stopRow)
+        train = try Train(row: row)
+        stop = record.stop
+        fetchedAt = record.fetchedAt
+    }
 }

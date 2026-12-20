@@ -86,9 +86,12 @@ struct AppComponent: AppDependency {
                 trainService: .init(
                     fetchTrainProvider: apiService,
                     writeTrainsProvider: cacheConnection,
-                    trainsStreamProvider: cacheConnection
+                    trainsStreamProvider: cacheConnection,
+                    now: { .now }
                 ),
-                calendar: .current
+                calendar: .current,
+                staleness: .init(staleAfter: StalenessPolicy.standardInterval,
+                                 now: { .now })
             )
         }
     }
@@ -116,6 +119,8 @@ struct PreviewAppComponent: AppDependency {
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         return calendar
     }()
+    static let staleness = StalenessPolicy(staleAfter: StalenessPolicy.standardInterval,
+                                           now: { .now })
     // TODO: Try out DatabaseQueue and in memory DB
     private actor PreviewDatabase: WriteStationsProvider, StationsStreamProvider, WriteUserDataForStationProvider, WriteStationProvider, StationStreamProvider, WriteTrainsProvider, TrainsStreamProvider {
         private var lastStations: [Station] = []
@@ -250,7 +255,8 @@ struct PreviewAppComponent: AppDependency {
         let trainService = TrainService(
             fetchTrainProvider: previewAPIService,
             writeTrainsProvider: previewDatabase,
-            trainsStreamProvider: previewDatabase
+            trainsStreamProvider: previewDatabase,
+            now: { .now }
         )
         return StationListComponent(
             stationsService: stationsService,
@@ -258,7 +264,8 @@ struct PreviewAppComponent: AppDependency {
         ) {
                 StationComponent(stationService: stationService,
                                  trainService: trainService,
-                                 calendar: Self.calendar)
+                                 calendar: Self.calendar,
+                                 staleness: Self.staleness)
             }
     }
 }

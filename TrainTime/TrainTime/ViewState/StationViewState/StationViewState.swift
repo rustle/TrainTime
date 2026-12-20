@@ -23,6 +23,11 @@ final class StationViewState {
     func row(id: TrainRow.ID) -> TrainRow? {
         trains.first { $0.id == id }
     }
+    /// True when the last attempt to refresh the station got nothing back.
+    /// Trains that fail on their own only age, see `StationFreshness`.
+    private(set) var stationRefreshFailed = false
+    /// Trains whose own refresh last failed, by `Train.trainID`.
+    private(set) var failedTrainIDs: Set<String> = []
     let component: StationComponent
     init(station: Station,
          component: StationComponent) {
@@ -82,16 +87,27 @@ final class StationViewState {
                 trainIdentifiers = station.trainIdentifiers
             }
             Logger.viewState.debug("StationViewState: Refresh trains")
-            try await loadQueue
+            let result = try await loadQueue
                 .enqueue { [trainService=self.component.trainService] _ in
                     try await trainService
                         .load(batchSize: 3,
                               identifiers: trainIdentifiers,
                               at: stationCode)
                 }
+            failedTrainIDs.subtract(result.updated.union(result.departed))
+            if refreshStation || !trainIdentifiers.isEmpty {
+                stationRefreshFailed = result.isTotalFailure
+            }
         } catch {
             Logger.viewState.error("StationViewState: load() error \(error)")
+            if !Self.isCancellation(error) {
+                stationRefreshFailed = true
+            }
         }
+    }
+    /// Leaving a screen mid refresh is not a failure worth showing.
+    private static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
     /// Refetches one call only, for a pull to refresh on that train's detail.
     /// The database observation publishes the result like any other write.
@@ -99,13 +115,22 @@ final class StationViewState {
         Logger.viewState.debug("StationViewState: refresh(trainID: \(trainID))")
         let stationCode = station.code
         do {
-            try await loadQueue
+            let result = try await loadQueue
                 .enqueue { [trainService=self.component.trainService] _ in
                     try await trainService.load(identifier: trainID,
                                                 at: stationCode)
                 }
+            switch result {
+            case .updated, .departed:
+                failedTrainIDs.remove(trainID)
+            case .failed:
+                failedTrainIDs.insert(trainID)
+            }
         } catch {
             Logger.viewState.error("StationViewState: refresh(trainID:) error \(error)")
+            if !Self.isCancellation(error) {
+                failedTrainIDs.insert(trainID)
+            }
         }
     }
     private var stationTask: Task<Void, any Error>?

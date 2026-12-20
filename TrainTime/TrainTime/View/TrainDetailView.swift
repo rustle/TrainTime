@@ -21,18 +21,27 @@ struct TrainDetailScreen: View {
     /// The station's row for this train, or nil when it lists none.
     let currentRow: TrainRow?
     let stationName: String
+    /// The current row's age, once it's stale.
+    let age: DataAge?
+    let refreshFailed: Bool
     @State private var lastKnownRow: TrainRow
     init(destination: TrainDestination,
          currentRow: TrainRow?,
-         stationName: String) {
+         stationName: String,
+         age: DataAge?,
+         refreshFailed: Bool) {
         self.currentRow = currentRow
         self.stationName = stationName
+        self.age = age
+        self.refreshFailed = refreshFailed
         _lastKnownRow = State(initialValue: destination.row)
     }
     var body: some View {
         TrainDetailView(row: currentRow ?? lastKnownRow,
                         stationName: stationName,
-                        isListed: currentRow != nil)
+                        isListed: currentRow != nil,
+                        age: age,
+                        refreshFailed: refreshFailed)
             .onChange(of: currentRow,
                       initial: true) { _, newRow in
                 if let newRow {
@@ -49,6 +58,10 @@ struct TrainDetailView: View {
     /// False once the station no longer lists this train. The row is then the
     /// last one known.
     var isListed: Bool = true
+    /// Set once the row is stale.
+    var age: DataAge?
+    /// True when the last refresh of this train failed.
+    var refreshFailed: Bool = false
     /// The refreshed values arrive as a new `row`, through the station's
     /// observation.
     @Environment(\.dispatchStationAction) private var dispatch
@@ -67,6 +80,12 @@ struct TrainDetailView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if refreshFailed || age != nil {
+                Section {
+                    FreshnessNotice(age: age,
+                                    refreshFailed: refreshFailed)
+                }
+            }
             Section {
                 VStack(alignment: .leading,
                        spacing: 6) {
@@ -78,7 +97,8 @@ struct TrainDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 8) {
-                        TrainStatusBadge(row: row)
+                        TrainStatusBadge(row: row,
+                                         isStale: age != nil)
                         TrainPlatformLabel(row: row)
                     }
                         .padding(.top, 2)

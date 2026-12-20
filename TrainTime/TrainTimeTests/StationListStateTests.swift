@@ -75,8 +75,11 @@ private struct Harness {
                                                stationStreamProvider: providers),
                 trainService: TrainService(fetchTrainProvider: apiService,
                                            writeTrainsProvider: providers,
-                                           trainsStreamProvider: providers),
-                calendar: .current
+                                           trainsStreamProvider: providers,
+                                           now: { .now }),
+                calendar: .current,
+                staleness: StalenessPolicy(staleAfter: StalenessPolicy.standardInterval,
+                                           now: { .now })
             )
         }
         state = StationListState(component: component)

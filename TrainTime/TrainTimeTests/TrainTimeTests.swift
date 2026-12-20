@@ -1,5 +1,6 @@
 import enum Amtrak.TrainState
 import AsyncAlgorithms
+import Foundation
 import Testing
 @testable import TrainTime
 
@@ -72,7 +73,8 @@ struct TrainTimeTests {
         let trainService = TrainService(
             fetchTrainProvider: apiService,
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
 
         let ucaTrainIdentifiers = Station.ucaFixture.trainIdentifiers
@@ -102,7 +104,8 @@ struct TrainTimeTests {
         let trainService = TrainService(
             fetchTrainProvider: TestAPIService(),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
 
         let identifiers = Station.ucaFixture.trainIdentifiers
@@ -127,7 +130,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         try await TrainService(fetchTrainProvider: TestAPIService(),
                                writeTrainsProvider: testDB.cacheConnection,
-                               trainsStreamProvider: testDB.cacheConnection)
+                               trainsStreamProvider: testDB.cacheConnection,
+                               now: { .now })
             .load(identifiers: identifiers,
                   at: "UCA")
 
@@ -136,7 +140,8 @@ struct TrainTimeTests {
             fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
                                                       error: TestFailingAPIService.noStationFound(id: "UCA")),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
         try await trainService.load(identifiers: identifiers,
                                     at: "UCA")
@@ -158,7 +163,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         try await TrainService(fetchTrainProvider: TestAPIService(),
                                writeTrainsProvider: testDB.cacheConnection,
-                               trainsStreamProvider: testDB.cacheConnection)
+                               trainsStreamProvider: testDB.cacheConnection,
+                               now: { .now })
             .load(identifiers: identifiers,
                   at: "UCA")
 
@@ -167,7 +173,8 @@ struct TrainTimeTests {
             fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
                                                       error: TestFailingAPIService.noTrainFound(id: "48-1")),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
         try await trainService.load(identifiers: identifiers,
                                     at: "UCA")
@@ -189,7 +196,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         let trainService = TrainService(fetchTrainProvider: TestAPIService(),
                                         writeTrainsProvider: testDB.cacheConnection,
-                                        trainsStreamProvider: testDB.cacheConnection)
+                                        trainsStreamProvider: testDB.cacheConnection,
+                                        now: { .now })
         try await trainService.load(identifiers: identifiers,
                                     at: "UCA")
 
@@ -215,7 +223,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         try await TrainService(fetchTrainProvider: TestAPIService(),
                                writeTrainsProvider: testDB.cacheConnection,
-                               trainsStreamProvider: testDB.cacheConnection)
+                               trainsStreamProvider: testDB.cacheConnection,
+                               now: { .now })
             .load(identifiers: identifiers,
                   at: "UCA")
 
@@ -225,7 +234,8 @@ struct TrainTimeTests {
                 "48-1": CancellationError(),
             ]),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
         await #expect(throws: CancellationError.self) {
             try await trainService.load(identifiers: identifiers,
@@ -249,7 +259,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         let trainService = TrainService(fetchTrainProvider: TestAPIService(),
                                         writeTrainsProvider: testDB.cacheConnection,
-                                        trainsStreamProvider: testDB.cacheConnection)
+                                        trainsStreamProvider: testDB.cacheConnection,
+                                        now: { .now })
         try await trainService.load(identifiers: identifiers,
                                     at: "UCA")
 
@@ -273,7 +284,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         try await TrainService(fetchTrainProvider: TestAPIService(),
                                writeTrainsProvider: testDB.cacheConnection,
-                               trainsStreamProvider: testDB.cacheConnection)
+                               trainsStreamProvider: testDB.cacheConnection,
+                               now: { .now })
             .load(identifiers: identifiers,
                   at: "UCA")
 
@@ -281,7 +293,8 @@ struct TrainTimeTests {
             fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
                                                       error: TestFailingAPIService.noStationFound(id: "UCA")),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
         try await trainService.load(identifier: "48-1",
                                     at: "UCA")
@@ -294,6 +307,43 @@ struct TrainTimeTests {
 
         #expect(Set(trains.map(\.train.trainID)) == Set(identifiers).subtracting(["48-1"]))
     }
+    @Test func failedFetchKeepsEarlierFetchTime() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let identifiers = ["48-1", "63-2"]
+        let earlier = iso8601("2026-12-17T12:00:00Z")
+        let later = iso8601("2026-12-17T12:30:00Z")
+        let first = try await TrainService(fetchTrainProvider: TestAPIService(),
+                                           writeTrainsProvider: testDB.cacheConnection,
+                                           trainsStreamProvider: testDB.cacheConnection,
+                                           now: { earlier })
+            .load(identifiers: identifiers,
+                  at: "UCA")
+        #expect(first == TrainsLoadResult(updated: Set(identifiers)))
+
+        let trainService = TrainService(
+            fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
+                                                      error: TestFailingAPIService.Failure.transient),
+            writeTrainsProvider: testDB.cacheConnection,
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { later }
+        )
+        let second = try await trainService.load(identifiers: identifiers,
+                                                 at: "UCA")
+        #expect(second == TrainsLoadResult(updated: ["63-2"],
+                                           failed: ["48-1"]))
+        #expect(!second.isTotalFailure)
+
+        let trains = try #require(
+            try await trainService.trains(identifiers: identifiers,
+                                          at: "UCA")
+                .firstArrayFromStream()
+        )
+        let fetchTimes = Dictionary(uniqueKeysWithValues: trains.map { ($0.train.trainID, $0.fetchedAt) })
+        #expect(fetchTimes == ["48-1": earlier, "63-2": later])
+    }
     @Test func singleTrainTransientFailureKeepsPersistedStop() async throws {
         let testDB = try TestDatabase.make()
         defer { try? testDB.closeAndDelete() }
@@ -302,7 +352,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         try await TrainService(fetchTrainProvider: TestAPIService(),
                                writeTrainsProvider: testDB.cacheConnection,
-                               trainsStreamProvider: testDB.cacheConnection)
+                               trainsStreamProvider: testDB.cacheConnection,
+                               now: { .now })
             .load(identifiers: identifiers,
                   at: "UCA")
 
@@ -310,7 +361,8 @@ struct TrainTimeTests {
             fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
                                                       error: TestFailingAPIService.Failure.transient),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
         try await trainService.load(identifier: "48-1",
                                     at: "UCA")
@@ -331,7 +383,8 @@ struct TrainTimeTests {
         let identifiers = Station.ucaFixture.trainIdentifiers
         try await TrainService(fetchTrainProvider: TestAPIService(),
                                writeTrainsProvider: testDB.cacheConnection,
-                               trainsStreamProvider: testDB.cacheConnection)
+                               trainsStreamProvider: testDB.cacheConnection,
+                               now: { .now })
             .load(identifiers: identifiers,
                   at: "UCA")
 
@@ -340,7 +393,8 @@ struct TrainTimeTests {
             fetchTrainProvider: TestFailingAPIService(failing: ["48-1"],
                                                       error: TestFailingAPIService.Failure.transient),
             writeTrainsProvider: testDB.cacheConnection,
-            trainsStreamProvider: testDB.cacheConnection
+            trainsStreamProvider: testDB.cacheConnection,
+            now: { .now }
         )
         try await trainService.load(identifiers: identifiers,
                                     at: "UCA")
