@@ -36,7 +36,9 @@ final class StationViewState {
     func unlistedRow(id: TrainRow.ID) -> TrainRow? {
         unlistedRows[id]
     }
-    /// True when the last attempt to refresh the station got nothing back.
+    /// True when the last attempt to refresh the station failed: the station
+    /// request did, or every train fetch did. After a failed station request
+    /// the trains already known are still refreshed.
     /// Trains that fail on their own only age, see `StationFreshness`.
     private(set) var stationRefreshFailed = false
     /// Trains whose own refresh last failed, by `Train.trainID`.
@@ -85,17 +87,31 @@ final class StationViewState {
             // here would hand a stale list to `keeping:` and delete the stops of
             // every train the refresh had just added.
             let trainIdentifiers: [String]
+            var stationFetchFailed = false
             if (refreshStation) {
                 Logger.viewState.debug("StationViewState: Refresh station")
                 // Use the station the refresh returned: `self.station` is only
                 // updated later, by the database observation.
-                let refreshed = try await loadQueue
-                    .enqueue { [stationService=self.component.stationService] _ in
-                        try await stationService.load(stationCode: stationCode)
-                    }
-                trainIdentifiers = refreshed.trainIdentifiers
-                try await observeTrains(identifiers: trainIdentifiers,
-                                        at: stationCode)
+                let refreshed: Station?
+                do {
+                    refreshed = try await loadQueue
+                        .enqueue { [stationService=self.component.stationService] _ in
+                            try await stationService.load(stationCode: stationCode)
+                        }
+                } catch where !Self.isCancellation(error) {
+                    // The list of trains couldn't be refreshed, but the trains
+                    // already known still can be.
+                    Logger.viewState.error("StationViewState: station refresh error \(error)")
+                    refreshed = nil
+                    stationFetchFailed = true
+                }
+                if let refreshed {
+                    trainIdentifiers = refreshed.trainIdentifiers
+                    try await observeTrains(identifiers: trainIdentifiers,
+                                            at: stationCode)
+                } else {
+                    trainIdentifiers = station.trainIdentifiers
+                }
             } else {
                 trainIdentifiers = station.trainIdentifiers
             }
@@ -109,7 +125,7 @@ final class StationViewState {
                 }
             failedTrainIDs.subtract(result.updated.union(result.departed))
             if refreshStation || !trainIdentifiers.isEmpty {
-                stationRefreshFailed = result.isTotalFailure
+                stationRefreshFailed = stationFetchFailed || result.isTotalFailure
             }
         } catch {
             Logger.viewState.error("StationViewState: load() error \(error)")

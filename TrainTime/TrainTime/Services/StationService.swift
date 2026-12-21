@@ -13,7 +13,11 @@ struct StationService: Sendable {
     /// callers don't have to wait for the database observation to catch up.
     @discardableResult
     func load(stationCode: String) async throws -> Station {
-        let station = try await fetchStationProvider.fetchStation(code: stationCode)
+        let station = try await withRetry(attempts: 3,
+                                          initialBackoff: .milliseconds(500),
+                                          isRetryable: { APIService.isTransient($0) }) { _ in
+            try await fetchStationProvider.fetchStation(code: stationCode)
+        }
         try await writeStationProvider.writeStation(station)
         return station
     }

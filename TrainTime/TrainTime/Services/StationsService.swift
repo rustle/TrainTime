@@ -54,10 +54,17 @@ struct StationsService: Sendable {
         Logger.service.debug("Fetching stations")
         let stations = try await loadQueue
             .enqueue { _ in
-                try await fetchAllStationsProvider.fetchStations()
+                try await fetchStationsWithRetry()
             }
         Logger.service.debug("Saving stations")
         try await writeStationsProvider.writeStations(stations)
+    }
+    private func fetchStationsWithRetry() async throws -> [Station] {
+        try await withRetry(attempts: 3,
+                            initialBackoff: .milliseconds(500),
+                            isRetryable: { APIService.isTransient($0) }) { _ in
+            try await fetchAllStationsProvider.fetchStations()
+        }
     }
     func writeUserData(_ changes: [StationUserDataChange]) async throws {
         try await writeUserDataForStationProvider

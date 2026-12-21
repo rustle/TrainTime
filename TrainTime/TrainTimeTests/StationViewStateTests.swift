@@ -68,10 +68,29 @@ private actor TestTrainsStreamProvider: TrainsStreamProvider {
     }
 }
 
-private struct TestFetchStationProvider: FetchStationProvider {
+/// Answers with `station` until told to fail.
+private actor TestFetchStationProvider: FetchStationProvider {
     let station: TrainTime.Station
+    /// Every call, including the ones that threw.
+    private(set) var attempts = 0
+    private var failuresLeft = 0
+    private var error: any Error = TestFailingAPIService.Failure.transient
+    init(station: TrainTime.Station) {
+        self.station = station
+    }
+    /// Fails the next `count` calls with `error`.
+    func failNext(_ count: Int,
+                  with error: any Error = TestFailingAPIService.Failure.transient) {
+        failuresLeft = count
+        self.error = error
+    }
     func fetchStation(code: String) async throws -> TrainTime.Station {
-        station
+        attempts += 1
+        if failuresLeft > 0 {
+            failuresLeft -= 1
+            throw error
+        }
+        return station
     }
 }
 
@@ -125,15 +144,18 @@ private struct Harness {
     let trainsStreams = TestTrainsStreamProvider()
     let writeTrains = RecordingWriteTrainsProvider()
     let fetchTrain = SwitchableFetchTrainProvider()
+    let fetchStation: TestFetchStationProvider
     let state: StationViewState
     /// - Parameters:
     ///   - station: What the view starts with, as if handed over from the list.
     ///   - refreshedStation: What a `refreshStation: true` load fetches.
     init(station: TrainTime.Station = .ucaFixture,
          refreshedStation: TrainTime.Station = .ucaFixture) {
+        let fetchStation = TestFetchStationProvider(station: refreshedStation)
+        self.fetchStation = fetchStation
         let component = StationComponent(
             stationService: StationService(
-                fetchStationProvider: TestFetchStationProvider(station: refreshedStation),
+                fetchStationProvider: fetchStation,
                 writeStationProvider: NoopWriteStationProvider(),
                 stationStreamProvider: stationStreams
             ),
@@ -375,6 +397,36 @@ struct StationViewStateTests {
         #expect(harness.state.stationRefreshFailed)
 
         await harness.fetchTrain.fail([])
+        await harness.state.dispatch(.refreshStation)
+        #expect(!harness.state.stationRefreshFailed)
+    }
+    @Test func transientStationFetchFailureIsRetried() async throws {
+        let refreshed = TrainTime.Station(code: "UCA",
+                                          trainIdentifiers: ["48-1", "63-2"])
+        let harness = Harness(refreshedStation: refreshed)
+        await harness.fetchStation.failNext(2)
+
+        await harness.state.dispatch(.refreshStation)
+
+        #expect(await harness.fetchStation.attempts == 3)
+        #expect(!harness.state.stationRefreshFailed)
+        #expect(await harness.writeTrains.kept == [Set(["48-1", "63-2"])])
+    }
+    @Test func failedStationFetchStillRefreshesTheKnownTrains() async throws {
+        let refreshed = TrainTime.Station(code: "UCA",
+                                          trainIdentifiers: ["48-1", "63-2"])
+        let harness = Harness(refreshedStation: refreshed)
+        // Not worth another attempt, so it fails on the first.
+        await harness.fetchStation.failNext(1,
+                                            with: AmtrakClientError.noStationFound(id: "UCA"))
+
+        await harness.state.dispatch(.refreshStation)
+
+        #expect(await harness.fetchStation.attempts == 1)
+        // The trains load ran against the list the view already had.
+        #expect(await harness.writeTrains.kept == [Set(TrainTime.Station.ucaFixture.trainIdentifiers)])
+        #expect(harness.state.stationRefreshFailed)
+
         await harness.state.dispatch(.refreshStation)
         #expect(!harness.state.stationRefreshFailed)
     }
