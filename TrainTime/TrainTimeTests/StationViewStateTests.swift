@@ -430,6 +430,34 @@ struct StationViewStateTests {
         await harness.state.dispatch(.refreshStation)
         #expect(!harness.state.stationRefreshFailed)
     }
+    @Test func loadIsMarkedFinishedOnceItEnds() async throws {
+        let harness = Harness()
+        #expect(!harness.state.hasLoaded)
+        #expect(!harness.state.isLoading)
+
+        await harness.state.dispatch(.load)
+
+        #expect(harness.state.hasLoaded)
+        #expect(!harness.state.isLoading)
+    }
+    @Test func trainThatFailsWithNoRowIsCountedAsMissing() async throws {
+        let harness = Harness()
+        await harness.fetchTrain.fail(["48-1"])
+
+        await harness.state.dispatch(.load)
+        #expect(harness.state.missingTrainCount == 1)
+
+        // A stored row for the train stands in for it, however old.
+        await harness.trainsStreams.yield([train48AtUCA],
+                                          toRequest: 0)
+        #expect(await harness.waitUntil {
+            harness.state.missingTrainCount == 0
+        })
+
+        await harness.fetchTrain.fail([])
+        await harness.state.dispatch(.load)
+        #expect(harness.state.missingTrainCount == 0)
+    }
 }
 
 // MARK: - Navigation

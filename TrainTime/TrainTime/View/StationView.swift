@@ -23,19 +23,46 @@ enum StationViewMode: String, CaseIterable, Identifiable, Sendable {
 struct StationView: View {
     @AppStorage("StationViewMode") private var mode: StationViewMode = .list
     @State var state: StationViewState
+    /// What stands in for the list while there are no rows. An empty list
+    /// only means no trains once a load has finished and nothing failed.
+    @ViewBuilder
+    private func emptyState(refreshFailed: Bool) -> some View {
+        if state.isLoading || !state.hasLoaded {
+            ProgressView("Loading Trains")
+                .frame(maxWidth: .infinity,
+                       maxHeight: .infinity)
+        } else if refreshFailed || state.missingTrainCount > 0 {
+            ContentUnavailableView {
+                Label("Couldn\u{2019}t Load Trains",
+                      systemImage: "exclamationmark.arrow.circlepath")
+            } description: {
+                Text("Train times for \(state.title) aren\u{2019}t available right now.")
+            } actions: {
+                Button("Try Again") {
+                    Task {
+                        await state.dispatch(.refreshStation)
+                    }
+                }
+            }
+        } else {
+#if os(tvOS)
+            ContentUnavailableView("No Trains Scheduled",
+                                   systemImage: "train.side.front.car",
+                                   description: Text("Select Refresh to reload \(state.title)."))
+#else
+            ContentUnavailableView("No Trains Scheduled",
+                                   systemImage: "train.side.front.car",
+                                   description: Text("Pull to refresh \(state.title)."))
+#endif
+        }
+    }
     private func content(freshness: StationFreshness,
                          refreshFailed: Bool) -> some View {
-        Group {
-            if state.timeline.isEmpty {
-#if os(tvOS)
-                ContentUnavailableView("No Trains Scheduled",
-                                       systemImage: "train.side.front.car",
-                                       description: Text("Select Refresh to reload \(state.title)."))
-#else
-                ContentUnavailableView("No Trains Scheduled",
-                                       systemImage: "train.side.front.car",
-                                       description: Text("Pull to refresh \(state.title)."))
-#endif
+        // With no rows, the empty state says what went wrong instead.
+        let hasRows = !state.timeline.isEmpty
+        return Group {
+            if !hasRows {
+                emptyState(refreshFailed: refreshFailed)
             } else {
                 switch mode {
                 case .list:
@@ -60,7 +87,8 @@ struct StationView: View {
                         .padding(.horizontal)
                         .padding(.bottom, 8)
                     FreshnessNotice(age: freshness.stationAge,
-                                    refreshFailed: refreshFailed)
+                                    refreshFailed: hasRows && refreshFailed,
+                                    missingTrainCount: hasRows ? state.missingTrainCount : 0)
                         .padding(.horizontal)
                         .padding(.bottom, 8)
                 }

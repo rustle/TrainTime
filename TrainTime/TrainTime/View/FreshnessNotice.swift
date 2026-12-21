@@ -17,8 +17,11 @@ struct FreshnessNotice: View {
     /// Nil while the data is fresh.
     let age: DataAge?
     let refreshFailed: Bool
+    /// Listed trains that couldn't be fetched and have nothing stored to
+    /// show, so no row stands in for them.
+    var missingTrainCount: Int = 0
     var body: some View {
-        if refreshFailed || age != nil {
+        if refreshFailed || age != nil || missingTrainCount > 0 {
             Label {
                 VStack(alignment: .leading,
                        spacing: 2) {
@@ -26,12 +29,17 @@ struct FreshnessNotice: View {
                         Text("Couldn\u{2019}t refresh")
                             .fontWeight(.semibold)
                     }
+                    if missingTrainCount == 1 {
+                        Text("1 train couldn\u{2019}t be loaded")
+                    } else if missingTrainCount > 1 {
+                        Text("\(missingTrainCount) trains couldn\u{2019}t be loaded")
+                    }
                     if let age {
                         Text(age.description)
                     }
                 }
             } icon: {
-                Image(systemName: refreshFailed ? "exclamationmark.arrow.circlepath" : "clock.arrow.circlepath")
+                Image(systemName: refreshFailed || missingTrainCount > 0 ? "exclamationmark.arrow.circlepath" : "clock.arrow.circlepath")
             }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -81,6 +89,9 @@ struct TrainAgeLabel: View {
                         refreshFailed: true)
         FreshnessNotice(age: nil,
                         refreshFailed: true)
+        FreshnessNotice(age: nil,
+                        refreshFailed: false,
+                        missingTrainCount: 3)
         TrainAgeLabel(age: age)
     }
 }

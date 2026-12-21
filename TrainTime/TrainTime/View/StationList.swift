@@ -120,9 +120,11 @@ struct StationList: View {
         let favoriteCodes = state.favoriteRows.map(\.station.code)
         NavigationStack {
             List {
-                if state.loadFailed || state.favoritesWriteFailed {
+                // With no stations to show, the overlay below says so instead.
+                let showsLoadFailure = state.loadFailed && !state.allRows.isEmpty
+                if showsLoadFailure || state.favoritesWriteFailed {
                     Section {
-                        if state.loadFailed {
+                        if showsLoadFailure {
                             FailureNotice(text: "Couldn\u{2019}t refresh stations")
                         }
                         if state.favoritesWriteFailed {
@@ -159,6 +161,24 @@ struct StationList: View {
                     }
                 }
             }
+                .overlay {
+                    if state.allRows.isEmpty {
+                        if state.isLoading || !state.hasLoaded {
+                            ProgressView("Loading Stations")
+                        } else if state.loadFailed {
+                            ContentUnavailableView {
+                                Label("Couldn\u{2019}t Load Stations",
+                                      systemImage: "exclamationmark.arrow.circlepath")
+                            } description: {
+                                Text("The station list isn\u{2019}t available right now.")
+                            } actions: {
+                                Button("Try Again") {
+                                    state.send(.load)
+                                }
+                            }
+                        }
+                    }
+                }
                 .navigationDestination(for: Station.self) { station in
                     StationView(state: .init(station: station,
                                              component: state.component.makeStationComponent()))

@@ -460,8 +460,12 @@ struct StationListStateTests {
         let harness = Harness()
         await harness.fetchStations.fail(true)
 
+        #expect(!harness.state.hasLoaded)
         await harness.state.dispatch(.load)
         #expect(harness.state.loadFailed)
+        // A failed load has still finished.
+        #expect(harness.state.hasLoaded)
+        #expect(!harness.state.isLoading)
 
         await harness.fetchStations.fail(false)
         await harness.state.dispatch(.load)

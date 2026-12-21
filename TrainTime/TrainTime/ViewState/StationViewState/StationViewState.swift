@@ -43,6 +43,25 @@ final class StationViewState {
     private(set) var stationRefreshFailed = false
     /// Trains whose own refresh last failed, by `Train.trainID`.
     private(set) var failedTrainIDs: Set<String> = []
+    /// Trains the last station load couldn't fetch, by `Train.trainID`.
+    private var unfetchedTrainIDs: Set<String> = []
+    /// How many of those trains have no row at all. A train with a stored
+    /// row only ages. One that was never fetched would otherwise be missing
+    /// with nothing to say so.
+    var missingTrainCount: Int {
+        unfetchedTrainIDs
+            .subtracting(trains.map(\.train.trainID))
+            .count
+    }
+    private var loadsInFlight = 0
+    /// True while a load or a station refresh is running.
+    var isLoading: Bool {
+        loadsInFlight > 0
+    }
+    /// True once a load has finished, whether or not it worked. Until then
+    /// an empty list means nothing has been heard yet, not that there are
+    /// no trains.
+    private(set) var hasLoaded = false
     let component: StationComponent
     init(station: Station,
          component: StationComponent) {
@@ -78,6 +97,10 @@ final class StationViewState {
     }
     private func _load(refreshStation: Bool) async {
         let stationCode = station.code
+        loadsInFlight += 1
+        defer {
+            loadsInFlight -= 1
+        }
         do {
             try await observeDatabaseIfNeeded()
             // `observedTrainIdentifiers` is the observation's dedup key, not a
@@ -124,13 +147,16 @@ final class StationViewState {
                               at: stationCode)
                 }
             failedTrainIDs.subtract(result.updated.union(result.departed))
+            unfetchedTrainIDs = result.failed
             if refreshStation || !trainIdentifiers.isEmpty {
                 stationRefreshFailed = stationFetchFailed || result.isTotalFailure
             }
+            hasLoaded = true
         } catch {
             Logger.viewState.error("StationViewState: load() error \(error)")
             if !Self.isCancellation(error) {
                 stationRefreshFailed = true
+                hasLoaded = true
             }
         }
     }
@@ -153,12 +179,14 @@ final class StationViewState {
             switch result {
             case .updated(let train):
                 failedTrainIDs.remove(trainID)
+                unfetchedTrainIDs.remove(trainID)
                 if !station.trainIdentifiers.contains(trainID) {
                     let row = TrainRow(trainAtStop: train)
                     unlistedRows[row.id] = row
                 }
             case .departed:
                 failedTrainIDs.remove(trainID)
+                unfetchedTrainIDs.remove(trainID)
             case .failed:
                 failedTrainIDs.insert(trainID)
             }

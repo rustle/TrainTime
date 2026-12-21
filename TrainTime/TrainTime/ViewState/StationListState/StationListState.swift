@@ -17,6 +17,14 @@ final class StationListState {
     private(set) var query: String = ""
     /// True when the last attempt to refresh the stations failed.
     private(set) var loadFailed = false
+    private var loadsInFlight = 0
+    /// True while a load is running.
+    var isLoading: Bool {
+        loadsInFlight > 0
+    }
+    /// True once a load has finished, whether or not it worked. Until then
+    /// an empty list means nothing has been heard yet.
+    private(set) var hasLoaded = false
     /// True when the last write of favorites failed and nothing is left to
     /// try again. The rows have gone back to what is stored.
     private(set) var favoritesWriteFailed = false
@@ -87,14 +95,20 @@ final class StationListState {
         await send(action).value
     }
     private func _load() async {
+        loadsInFlight += 1
+        defer {
+            loadsInFlight -= 1
+        }
         do {
             try await observeDatabaseIfNeeded()
             try await component.stationsService.load()
             loadFailed = false
+            hasLoaded = true
         } catch {
             Logger.viewState.error("StationListState: load() error \(error)")
             if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
                 loadFailed = true
+                hasLoaded = true
             }
         }
     }
