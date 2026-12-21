@@ -35,6 +35,11 @@ extension DatabasePool: WriteUserDataForStationProvider {
     }
 }
 
+enum StationsLoadError: Error, Equatable {
+    /// The fetch worked but listed no stations.
+    case emptyResponse
+}
+
 struct StationsService: Sendable {
     private let fetchAllStationsProvider: FetchAllStationsProvider
     private let writeStationsProvider: WriteStationsProvider
@@ -63,7 +68,15 @@ struct StationsService: Sendable {
         try await withRetry(attempts: 3,
                             initialBackoff: .milliseconds(500),
                             isRetryable: { APIService.isTransient($0) }) { _ in
-            try await fetchAllStationsProvider.fetchStations()
+            let stations = try await fetchAllStationsProvider.fetchStations()
+            // Writing replaces the stored list, so an empty answer would
+            // delete every station. There is never really no station: the
+            // API answers this way while it is starting up. Throwing here
+            // gets it another attempt and leaves what is stored alone.
+            guard !stations.isEmpty else {
+                throw StationsLoadError.emptyResponse
+            }
+            return stations
         }
     }
     func writeUserData(_ changes: [StationUserDataChange]) async throws {

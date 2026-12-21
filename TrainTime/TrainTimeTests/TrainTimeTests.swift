@@ -26,6 +26,25 @@ extension AsyncSequence {
     }
 }
 
+/// Answers like `TestAPIService`, after a chosen number of empty answers.
+private actor EmptyAtFirstStationsProvider: FetchAllStationsProvider {
+    private var emptyAnswersLeft = 0
+    /// Every call, including the ones answered empty.
+    private(set) var attempts = 0
+    func answerEmpty(times: Int) {
+        emptyAnswersLeft = times
+        attempts = 0
+    }
+    func fetchStations() async throws -> [Station] {
+        attempts += 1
+        if emptyAnswersLeft > 0 {
+            emptyAnswersLeft -= 1
+            return []
+        }
+        return try await TestAPIService().fetchStations()
+    }
+}
+
 struct TrainTimeTests {
     @Test func fetchAllStationsContainsUCA() async throws {
         let apiService = TestAPIService()
@@ -58,6 +77,56 @@ struct TrainTimeTests {
 
         let fixtures: Set<Station> = [.ucaFixture, .rocFixture, .syrFixture, .nypFixture]
         #expect(Set(stations) == fixtures)
+    }
+    @Test func emptyStationListFailsTheLoadAndKeepsWhatIsStored() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let fetchStations = EmptyAtFirstStationsProvider()
+        let service = StationsService(
+            fetchAllStationsProvider: fetchStations,
+            writeStationsProvider: testDB.cacheConnection,
+            stationsStreamProvider: StationsStreamDatabaseProvider(cacheConnection: testDB.cacheConnection,
+                                                                   userDataConnection: testDB.userDataConnection),
+            writeUserDataForStationProvider: TestUserDataProvider()
+        )
+        try await service.load()
+
+        // Every attempt of the next load comes back empty.
+        await fetchStations.answerEmpty(times: 3)
+        await #expect(throws: StationsLoadError.emptyResponse) {
+            try await service.load()
+        }
+
+        let stations = try #require(
+            try await service.stations().firstArrayFromStream()
+        )
+        let fixtures: Set<Station> = [.ucaFixture, .rocFixture, .syrFixture, .nypFixture]
+        #expect(Set(stations) == fixtures)
+    }
+    @Test func emptyStationListIsTriedAgain() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let fetchStations = EmptyAtFirstStationsProvider()
+        await fetchStations.answerEmpty(times: 1)
+        let service = StationsService(
+            fetchAllStationsProvider: fetchStations,
+            writeStationsProvider: testDB.cacheConnection,
+            stationsStreamProvider: StationsStreamDatabaseProvider(cacheConnection: testDB.cacheConnection,
+                                                                   userDataConnection: testDB.userDataConnection),
+            writeUserDataForStationProvider: TestUserDataProvider()
+        )
+
+        try await service.load()
+
+        #expect(await fetchStations.attempts == 2)
+        let stations = try #require(
+            try await service.stations().firstArrayFromStream()
+        )
+        #expect(stations.count == 4)
     }
     @Test func stationServiceLoadsUCAAndTrain48() async throws {
         let testDB = try TestDatabase.make()
