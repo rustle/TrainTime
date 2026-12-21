@@ -2,6 +2,9 @@ func withRetry<T: Sendable>(
     attempts: Int,
     initialBackoff: Duration,
     maximumBackoff: Duration = .seconds(30),
+    /// Says whether an error is worth another attempt. An error it turns
+    /// down is thrown at once, with no backoff.
+    isRetryable: @Sendable (any Error) -> Bool = { _ in true },
     @_inheritActorContext _ operation: @Sendable (isolated (any Actor)?) async throws -> T,
     _ isolation: (any Actor)? = #isolation
 ) async throws -> T {
@@ -14,7 +17,7 @@ func withRetry<T: Sendable>(
         } catch where error is CancellationError {
             throw error
         } catch {
-            guard remaining > 1 else {
+            guard remaining > 1, isRetryable(error) else {
                 throw error
             }
             remaining -= 1

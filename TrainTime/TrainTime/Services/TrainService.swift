@@ -63,7 +63,8 @@ struct FetchTrainsProvider: Sendable {
                     at stop: String) async throws -> FetchOutcome {
         do {
             return try await withRetry(attempts: 3,
-                                       initialBackoff: .milliseconds(500)) { _ in
+                                       initialBackoff: .milliseconds(500),
+                                       isRetryable: { APIService.isTransient($0) }) { _ in
                 do {
                     var train = try await fetchTrainProvider.fetchTrain(identifier: identifier,
                                                                         at: stop)

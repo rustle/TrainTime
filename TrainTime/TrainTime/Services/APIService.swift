@@ -1,4 +1,29 @@
 import Amtrak
+import Foundation
+
+extension APIService {
+    /// Whether a failed fetch might succeed if tried again. A response that
+    /// can't be decoded, a "not found" answer and a request the server
+    /// rejects will fail the same way next time.
+    static func isTransient(_ error: any Error) -> Bool {
+        if error is CancellationError || error is DecodingError || error is AmtrakClientError {
+            return false
+        }
+        let nsError = error as NSError
+        guard nsError.domain == NSURLErrorDomain else {
+            return true
+        }
+        if nsError.code == NSURLErrorCancelled {
+            return false
+        }
+        // `AmtrakClientConfig.defaultFetch` puts the HTTP status of a
+        // rejected request under this key.
+        if let status = nsError.userInfo["statusCode"] as? Int {
+            return status == 408 || status == 429 || status >= 500
+        }
+        return true
+    }
+}
 
 final class APIService: Sendable {
     private let client = AmtrakClient()
