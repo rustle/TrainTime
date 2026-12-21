@@ -309,6 +309,26 @@ struct StationViewStateTests {
 
         #expect(await harness.writeTrains.singles.map(\.0) == ["48-1"])
     }
+    @Test func refreshOfUnlistedTrainPublishesTheFetchedRow() async throws {
+        let harness = Harness(station: TrainTime.Station(code: "UCA",
+                                                         trainIdentifiers: []))
+        let id = TrainRow(trainAtStop: train48AtUCA).id
+        #expect(harness.state.unlistedRow(id: id) == nil)
+
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+
+        #expect(harness.state.row(id: id) == nil)
+        let row = try #require(harness.state.unlistedRow(id: id))
+        #expect(row.train.trainID == "48-1")
+        #expect(row.fetchedAt != nil)
+    }
+    @Test func refreshOfListedTrainIsLeftToTheObservation() async throws {
+        let harness = Harness()
+
+        await harness.state.dispatch(.refreshTrain(trainID: "48-1"))
+
+        #expect(harness.state.unlistedRow(id: TrainRow(trainAtStop: train48AtUCA).id) == nil)
+    }
     @Test func cancelledTrainRefreshIsNotRecordedAsFailure() async throws {
         let harness = Harness()
         await harness.fetchTrain.fail(["48-1"],

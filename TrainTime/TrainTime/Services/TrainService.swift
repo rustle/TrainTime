@@ -35,7 +35,9 @@ struct TrainsLoadResult: Sendable, Equatable {
 
 /// What a single train's load did.
 enum TrainLoadResult: Sendable, Equatable {
-    case updated
+    /// The call as fetched. A caller that isn't observing this train has no
+    /// other way to see it.
+    case updated(TrainAtStop)
     /// The train no longer calls at the station, so its stop was dropped.
     case departed
     /// The fetch failed after retries. What was stored is unchanged.
@@ -261,7 +263,7 @@ struct TrainService: Sendable {
             try await writeTrainsProvider.writeTrainAtStop(train,
                                                            identifier: identifier,
                                                            at: stop)
-            return .updated
+            return .updated(train)
         case .departed:
             try await writeTrainsProvider.writeTrainAtStop(nil,
                                                            identifier: identifier,

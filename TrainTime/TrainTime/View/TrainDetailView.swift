@@ -20,6 +20,8 @@ struct TrainDestination: Hashable {
 struct TrainDetailScreen: View {
     /// The station's row for this train, or nil when it lists none.
     let currentRow: TrainRow?
+    /// The last refresh of this train since the station stopped listing it.
+    let refreshedRow: TrainRow?
     let stationName: String
     /// The current row's age, once it's stale.
     let age: DataAge?
@@ -27,17 +29,19 @@ struct TrainDetailScreen: View {
     @State private var lastKnownRow: TrainRow
     init(destination: TrainDestination,
          currentRow: TrainRow?,
+         refreshedRow: TrainRow?,
          stationName: String,
          age: DataAge?,
          refreshFailed: Bool) {
         self.currentRow = currentRow
+        self.refreshedRow = refreshedRow
         self.stationName = stationName
         self.age = age
         self.refreshFailed = refreshFailed
         _lastKnownRow = State(initialValue: destination.row)
     }
     var body: some View {
-        TrainDetailView(row: currentRow ?? lastKnownRow,
+        TrainDetailView(row: currentRow ?? refreshedRow ?? lastKnownRow,
                         stationName: stationName,
                         isListed: currentRow != nil,
                         age: age,
@@ -62,8 +66,7 @@ struct TrainDetailView: View {
     var age: DataAge?
     /// True when the last refresh of this train failed.
     var refreshFailed: Bool = false
-    /// The refreshed values arrive as a new `row`, through the station's
-    /// observation.
+    /// The refreshed values arrive as a new `row`, from the station's store.
     @Environment(\.dispatchStationAction) private var dispatch
     private var train: Train {
         row.train

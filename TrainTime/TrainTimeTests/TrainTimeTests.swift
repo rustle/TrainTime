@@ -273,6 +273,28 @@ struct TrainTimeTests {
                                         at: "UCA")
         }
     }
+    @Test func singleTrainLoadReturnsTheFetchedCall() async throws {
+        let testDB = try TestDatabase.make()
+        defer { try? testDB.closeAndDelete() }
+        try await testDB.runMigrations()
+
+        let fetchedAt = iso8601("2026-12-17T12:00:00Z")
+        let trainService = TrainService(fetchTrainProvider: TestAPIService(),
+                                        writeTrainsProvider: testDB.cacheConnection,
+                                        trainsStreamProvider: testDB.cacheConnection,
+                                        now: { fetchedAt })
+
+        let result = try await trainService.load(identifier: "48-1",
+                                                 at: "UCA")
+
+        guard case .updated(let train) = result else {
+            Issue.record("Expected an updated train, got \(result)")
+            return
+        }
+        #expect(train.train.trainID == "48-1")
+        #expect(train.stop.code == "UCA")
+        #expect(train.fetchedAt == fetchedAt)
+    }
     @Test func singleTrainLoadLeavesOtherStopsAlone() async throws {
         let testDB = try TestDatabase.make()
         defer { try? testDB.closeAndDelete() }

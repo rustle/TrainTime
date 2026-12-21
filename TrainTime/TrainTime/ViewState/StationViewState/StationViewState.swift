@@ -15,6 +15,10 @@ final class StationViewState {
         didSet {
             timeline = TrainTimeline(rows: trains,
                                      calendar: component.calendar)
+            // A listed train is followed by the observation again.
+            for row in trains where unlistedRows[row.id] != nil {
+                unlistedRows[row.id] = nil
+            }
         }
     }
     /// `trains` grouped by day, which is what both view modes scan.
@@ -22,6 +26,15 @@ final class StationViewState {
     /// The current row for a call, or nil once the station stops listing it.
     func row(id: TrainRow.ID) -> TrainRow? {
         trains.first { $0.id == id }
+    }
+    /// The last refresh of each train the station doesn't list. The trains
+    /// observation only follows listed trains, so this is the one place a
+    /// refresh of any other train can be seen.
+    private var unlistedRows: [TrainRow.ID: TrainRow] = [:]
+    /// The newest row for a call the station doesn't list, or nil when it
+    /// hasn't been refreshed since it was dropped.
+    func unlistedRow(id: TrainRow.ID) -> TrainRow? {
+        unlistedRows[id]
     }
     /// True when the last attempt to refresh the station got nothing back.
     /// Trains that fail on their own only age, see `StationFreshness`.
@@ -110,7 +123,8 @@ final class StationViewState {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
     /// Refetches one call only, for a pull to refresh on that train's detail.
-    /// The database observation publishes the result like any other write.
+    /// The database observation publishes the result for a listed train. A
+    /// train the station doesn't list is kept in `unlistedRows`.
     private func refresh(trainID: String) async {
         Logger.viewState.debug("StationViewState: refresh(trainID: \(trainID))")
         let stationCode = station.code
@@ -121,7 +135,13 @@ final class StationViewState {
                                                 at: stationCode)
                 }
             switch result {
-            case .updated, .departed:
+            case .updated(let train):
+                failedTrainIDs.remove(trainID)
+                if !station.trainIdentifiers.contains(trainID) {
+                    let row = TrainRow(trainAtStop: train)
+                    unlistedRows[row.id] = row
+                }
+            case .departed:
                 failedTrainIDs.remove(trainID)
             case .failed:
                 failedTrainIDs.insert(trainID)

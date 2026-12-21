@@ -88,6 +88,7 @@ struct StationView: View {
                     let row = state.row(id: destination.row.id)
                     TrainDetailScreen(destination: destination,
                                       currentRow: row,
+                                      refreshedRow: state.unlistedRow(id: destination.row.id),
                                       stationName: state.title,
                                       age: row.flatMap { state.component.staleness.staleAge(of: $0.fetchedAt) },
                                       refreshFailed: failedTrainIDs.contains(destination.row.train.trainID))
