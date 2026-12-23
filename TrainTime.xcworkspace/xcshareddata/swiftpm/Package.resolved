@@ -1,5 +1,5 @@
 {
-  "originHash" : "05818d8b96a4bf948059a2d6b9bb0394fe618bed9885ddec26dda87ffe9f858c",
+  "originHash" : "54a5c34c275bb00c2ce257502341f940aa25679879a322eb2fc8f104b21b7a89",
   "pins" : [
     {
       "identity" : "amtrak",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "92a554cd0d5e8d67cb18993c6054e73fe42c066c",
         "version" : "7.12.0"
+      }
+    },
+    {
+      "identity" : "sentry-cocoa",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/getsentry/sentry-cocoa.git",
+      "state" : {
+        "revision" : "1864341857f35cf8fafa38fb9426bfa021323c8c",
+        "version" : "9.38.0"
       }
     },
     {

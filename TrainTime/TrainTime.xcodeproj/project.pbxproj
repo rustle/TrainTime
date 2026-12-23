@@ -13,6 +13,7 @@
 		91C0E63F2F56692400788690 /* Amtrak in Frameworks */ = {isa = PBXBuildFile; productRef = 91C0E63E2F56692400788690 /* Amtrak */; };
 		91ECDDDB2F68BD2200064E43 /* AsyncAlgorithms in Frameworks */ = {isa = PBXBuildFile; productRef = 91ECDDDA2F68BD2200064E43 /* AsyncAlgorithms */; };
 		91F121C42F5FA52D003BD61B /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 91F121C32F5FA52D003BD61B /* GRDB */; };
+		91A5E0012FA1B2C300D0C0DE /* SentrySPM in Frameworks */ = {isa = PBXBuildFile; productRef = 91A5E0022FA1B2C300D0C0DE /* SentrySPM */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +74,7 @@
 				914204AF2F5C8C4300DC98CC /* Amtrak in Frameworks */,
 				9148C19E2F59290900858619 /* SwiftConcurrencySerialQueue in Frameworks */,
 				91ECDDDB2F68BD2200064E43 /* AsyncAlgorithms in Frameworks */,
+				91A5E0012FA1B2C300D0C0DE /* SentrySPM in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -145,6 +147,7 @@
 				91C0E6032F56686500788690 /* Sources */,
 				91C0E6042F56686500788690 /* Frameworks */,
 				91C0E6052F56686500788690 /* Resources */,
+				91A5E0042FA1B2C300D0C0DE /* Upload Debug Symbols to Sentry */,
 			);
 			buildRules = (
 			);
@@ -161,6 +164,7 @@
 				914204AE2F5C8C4300DC98CC /* Amtrak */,
 				91F121C32F5FA52D003BD61B /* GRDB */,
 				91ECDDDA2F68BD2200064E43 /* AsyncAlgorithms */,
+				91A5E0022FA1B2C300D0C0DE /* SentrySPM */,
 			);
 			productName = TrainTime;
 			productReference = 91C0E6072F56686500788690 /* TrainTime.app */;
@@ -249,6 +253,7 @@
 				914204AD2F5C8C4300DC98CC /* XCRemoteSwiftPackageReference "Amtrak" */,
 				91F121C22F5FA52D003BD61B /* XCRemoteSwiftPackageReference "GRDB.swift" */,
 				91ECDDD92F68BD2200064E43 /* XCRemoteSwiftPackageReference "swift-async-algorithms" */,
+				91A5E0032FA1B2C300D0C0DE /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 91C0E6082F56686500788690 /* Products */;
@@ -285,6 +290,29 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		91A5E0042FA1B2C300D0C0DE /* Upload Debug Symbols to Sentry */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${EXECUTABLE_NAME}",
+			);
+			name = "Upload Debug Symbols to Sentry";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Uploads this build's dSYMs to Sentry so crash stack traces are readable.\n# Debug builds have no dSYM, so there is nothing to upload.\nif [ \"$DEBUG_INFORMATION_FORMAT\" != \"dwarf-with-dsym\" ]; then\n    exit 0\nfi\n# Xcode does not use the shell's PATH.\nexport PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nif ! command -v sentry >/dev/null; then\n    echo \"warning: sentry CLI not found, debug symbols were not uploaded. See https://cli.sentry.dev/getting-started/\"\n    exit 0\nfi\n# Auth comes from `sentry auth login` locally, or SENTRY_AUTH_TOKEN in CI.\nif ! ERROR=$(sentry debug-files upload rustle/traintime-ios --type dsym --include-sources \"$DWARF_DSYM_FOLDER_PATH\" 2>&1 >/dev/null); then\n    echo \"warning: sentry debug symbol upload failed: $ERROR\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		91C0E6032F56686500788690 /* Sources */ = {
@@ -512,6 +540,14 @@
 				minimumVersion = 7.0.0;
 			};
 		};
+		91A5E0032FA1B2C300D0C0DE /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/getsentry/sentry-cocoa.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 9.38.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -542,6 +578,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 91F121C22F5FA52D003BD61B /* XCRemoteSwiftPackageReference "GRDB.swift" */;
 			productName = GRDB;
+		};
+		91A5E0022FA1B2C300D0C0DE /* SentrySPM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 91A5E0032FA1B2C300D0C0DE /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			productName = SentrySPM;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -8,6 +8,8 @@ ENABLE_APP_SANDBOX = YES
 ENABLE_HARDENED_RUNTIME = YES
 ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES
 ENABLE_PREVIEWS = YES
+// The Sentry debug symbol upload phase reads the dSYM folder and uses the network.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_KEY_CFBundleDisplayName = Train Time
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.utilities
