@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import SentrySwift
 
 /// Sends crashes, errors, traces and logs to Sentry.
@@ -37,6 +38,54 @@ struct ErrorReportingService: Sendable {
             options.sessionReplay.onErrorSampleRate = 1.0
             options.sessionReplay.sessionSampleRate = configuration.replaySessionSampleRate
 #endif
+        }
+    }
+
+    /// Reports a failure to load the app. An expected failure, such as the
+    /// network being down or the database being busy, is only logged. Any
+    /// other failure is also captured as an issue.
+    func appLoadFailed(_ loadError: TrainTimeAppState.LoadError,
+                       isExpected: Bool) {
+        guard configuration != nil else {
+            return
+        }
+        let kind: String
+        let error: any Error
+        switch loadError {
+        case .transient(let underlying):
+            (kind, error) = ("transient", underlying)
+        case .corruptCache(let underlying):
+            (kind, error) = ("corruptCache", underlying)
+        case .corruptUserData(let underlying):
+            (kind, error) = ("corruptUserData", underlying)
+        case .fatal(let underlying):
+            (kind, error) = ("fatal", underlying)
+        }
+        // Report the cause, not the wrapper. Every wrapper looks the same to
+        // Sentry, so unrelated failures would share one issue.
+        let cause = (error as? DatabaseSetupError)?.underlying ?? error
+        let bridged = cause as NSError
+        // A full description can hold SQL and file paths. The domain, the
+        // code and the SQLite message cannot.
+        var attributes: [String: any SentryAttributeValue] = [
+            "kind": kind,
+            "domain": bridged.domain,
+            "code": bridged.code,
+        ]
+        if let message = (cause as? DatabaseError)?.message {
+            attributes["message"] = message
+        }
+        SentrySDK.logger.error("App load failed", attributes: attributes)
+        guard !isExpected else {
+            return
+        }
+        let message = (cause as? DatabaseError)?.message
+        let sanitized = NSError(domain: bridged.domain,
+                                code: bridged.code,
+                                userInfo: message.map { [NSLocalizedDescriptionKey: $0] })
+        SentrySDK.capture(error: sanitized) { scope in
+            scope.setTag(value: kind, key: "load_failure.kind")
+            scope.setFingerprint(["app-load-failed", kind, bridged.domain, String(bridged.code)])
         }
     }
 }

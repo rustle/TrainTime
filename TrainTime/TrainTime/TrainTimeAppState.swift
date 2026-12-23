@@ -43,50 +43,56 @@ final class TrainTimeAppState {
         withAnimation {
             loadState = .loading
         }
-        let (nextLoadState, nextLoadError) = await _load()
+        let (nextLoadState, nextLoadError, isExpected) = await _load()
+        if let nextLoadError {
+            errorReportingService.appLoadFailed(nextLoadError,
+                                                isExpected: isExpected)
+        }
         withAnimation {
             self.loadState = nextLoadState
             self.loadError = nextLoadError
         }
     }
 
-    private func _load() async -> (LoadState?, LoadError?) {
+    /// `isExpected` is true for a failure that is a normal part of running,
+    /// such as the network being down. Anything else is worth an issue.
+    private func _load() async -> (LoadState?, LoadError?, isExpected: Bool) {
         do {
             let appComponent = try await AppComponent.makeProductionAppComponent(errorReportingService: errorReportingService)
             self.appComponent = appComponent
             self.stationListComponent = appComponent.makeStationListComponent()
             // Only now that everything that reads favorites exists.
             await appComponent.favoritesCloudStore.start()
-            return (.loaded, nil)
+            return (.loaded, nil, isExpected: true)
         } catch where error is AmtrakClientError {
             Logger.app.error("App load failed (transient): \(error)")
-            return (nil, .transient(error))
+            return (nil, .transient(error), isExpected: true)
         } catch let error as DatabaseSetupError {
             if let dbError = error.underlying as? DatabaseError,
                dbError.resultCode == .SQLITE_BUSY || dbError.resultCode == .SQLITE_LOCKED {
                 Logger.app.error("App load failed (transient, database): \(error)")
-                return (nil, .transient(error))
+                return (nil, .transient(error), isExpected: true)
             } else {
                 switch error.database {
                 case .cache:
                     Logger.app.error("App load failed (corrupt cache): \(error)")
-                    return (nil, .corruptCache(error))
+                    return (nil, .corruptCache(error), isExpected: false)
                 case .userData:
                     Logger.app.error("App load failed (corrupt user data): \(error)")
-                    return (nil, .corruptUserData(error))
+                    return (nil, .corruptUserData(error), isExpected: false)
                 }
             }
         } catch let error as DatabaseError
             where error.resultCode == .SQLITE_BUSY
                || error.resultCode == .SQLITE_LOCKED {
             Logger.app.error("App load failed (transient, database (not specified)): \(error)")
-            return (nil, .transient(error))
+            return (nil, .transient(error), isExpected: true)
         } catch where error is DatabaseError {
             Logger.app.error("App load failed (corrupt database (not specified)): \(error)")
-            return (nil, .corruptCache(error))
+            return (nil, .corruptCache(error), isExpected: false)
         } catch {
             Logger.app.error("App load failed (transient): \(error)")
-            return (nil, .transient(error))
+            return (nil, .transient(error), isExpected: false)
         }
     }
 
