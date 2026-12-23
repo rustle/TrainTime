@@ -28,6 +28,13 @@ final class TrainTimeAppState {
     private(set) var stationListComponent: StationListComponent?
     private(set) var loadState: LoadState?
     private(set) var loadError: LoadError?
+    /// Lives here, not on the app component, so that a failure to build the
+    /// component can still be reported.
+    private let errorReportingService: ErrorReportingService
+
+    init(errorReportingService: ErrorReportingService = AppComponent.makeProductionErrorReportingService()) {
+        self.errorReportingService = errorReportingService
+    }
 
     func load() async {
         guard loadState == nil else {
@@ -45,7 +52,7 @@ final class TrainTimeAppState {
 
     private func _load() async -> (LoadState?, LoadError?) {
         do {
-            let appComponent = try await AppComponent.makeProductionAppComponent()
+            let appComponent = try await AppComponent.makeProductionAppComponent(errorReportingService: errorReportingService)
             self.appComponent = appComponent
             self.stationListComponent = appComponent.makeStationListComponent()
             // Only now that everything that reads favorites exists.

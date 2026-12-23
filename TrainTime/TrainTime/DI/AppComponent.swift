@@ -23,7 +23,37 @@ struct AppComponent: AppDependency {
         Database.deleteIfExists(name: "userdata.db",
                                 directoryURL: userDataDirectoryURL)
     }
-    static func makeProductionAppComponent() async throws -> Self {
+    /// Made and started before the rest of the component, as early in launch
+    /// as possible. Unit tests and previews launch the app too, and neither
+    /// should report.
+    @MainActor
+    static func makeProductionErrorReportingService() -> ErrorReportingService {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["XCTestConfigurationFilePath"] == nil,
+              environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else {
+            return ErrorReportingService(configuration: nil)
+        }
+#if DEBUG
+        // Sample every trace and replay locally so one is always there to look at.
+        let configuration = ErrorReportingService.Configuration(
+            dsn: ErrorReportingService.Configuration.productionDSN,
+            environment: "debug",
+            tracesSampleRate: 1.0,
+            replaySessionSampleRate: 1.0
+        )
+#else
+        let configuration = ErrorReportingService.Configuration(
+            dsn: ErrorReportingService.Configuration.productionDSN,
+            environment: "production",
+            tracesSampleRate: 0.1,
+            replaySessionSampleRate: 0.1
+        )
+#endif
+        let errorReportingService = ErrorReportingService(configuration: configuration)
+        errorReportingService.start()
+        return errorReportingService
+    }
+    static func makeProductionAppComponent(errorReportingService: ErrorReportingService) async throws -> Self {
         let cache = Database(name: "cache.db",
                              directoryURL: URL.cachesDirectory,
                              migrator: CacheMigrator())
@@ -46,7 +76,7 @@ struct AppComponent: AppDependency {
             throw DatabaseSetupError(database: .userData,
                                      underlying: error)
         }
-        return AppComponent {
+        return AppComponent(errorReportingService: errorReportingService) {
             APIService()
         } databaseFactory: {
             (cache, cacheConnection,
@@ -57,6 +87,7 @@ struct AppComponent: AppDependency {
                                 now: { .now })
         }
     }
+    let errorReportingService: ErrorReportingService
     let apiService: APIService
     let logExportService = LogExportService()
     let cache: Database
@@ -95,10 +126,12 @@ struct AppComponent: AppDependency {
             )
         }
     }
-    init(apiServiceFactory: () -> APIService,
+    init(errorReportingService: ErrorReportingService,
+         apiServiceFactory: () -> APIService,
          databaseFactory: () -> (cache: Database, cacheConnection: DatabasePool,
                                  userData: Database, userDataConnection: DatabasePool),
          favoritesCloudStoreFactory: () -> FavoritesCloudStore) {
+        self.errorReportingService = errorReportingService
         self.apiService = apiServiceFactory()
         let (cache, cacheConnection,
              userData, userDataConnection) = databaseFactory()
